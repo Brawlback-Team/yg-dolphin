@@ -14,6 +14,7 @@
 
 #include "Common/CommonTypes.h"
 #include "Core/Rollback/FileLoadHold.h"
+#include "InputCommon/GCPadStatus.h"
 
 namespace Core
 {
@@ -111,4 +112,17 @@ void Restore(Core::System& system);
 void Forget();
 u64 SkippedPasses();
 }  // namespace GuestRenderSkip
+
+// Direct host-decoded gfPadStatus injection into Brawl/P+ RAM (0x805BAD00) at the loop top,
+// bypassing the 1-frame guest pad-thread queue (gfPadSystem+0x34 bit 0x08).
+// Gated behind YG_DIRECT_PADS=1.
+namespace DirectPads
+{
+bool Enabled();
+void HostDecodePadSlot(const GCPadStatus& st, u16 light, u8* pad);
+void ApplyAtLoopTop(Core::System& system, const std::array<GCPadStatus, 4>& pads);
+void OnPadThreadUpdated(Core::System& system);
+void Clear();
+u64 InjectedFrames();
+}  // namespace DirectPads
 }  // namespace Rollback
