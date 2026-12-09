@@ -1621,6 +1621,7 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
     if (!resim)
       DevicePause::End(system);
     SetResimulating(resim);
+    SetResimIntermediate(resim && s_frame < s_max_frame);
     if (!resim && s_bench_ref)
     {
       auto& timing = system.GetCoreTiming();
