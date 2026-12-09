@@ -36,6 +36,16 @@ namespace Core
 class System;
 }
 
+namespace Rollback
+{
+// Guest physical addresses, end not included.
+struct PhysRange
+{
+  u32 phys_start = 0;
+  u32 phys_end = 0;
+};
+}  // namespace Rollback
+
 namespace Rollback::Cow
 {
 // A tracked region of guest physical memory and its private, never-protected mapping.
@@ -68,6 +78,11 @@ bool ArmForSystem(Core::System& system, const void* owner);
 // Stops tracking if `owner` holds it: RAM is writable again and every log is dropped.
 void Disarm(const void* owner);
 bool IsArmedFor(const void* owner);
+// Restricts CoW protection, diffing, and restoration to byte-exact physical intervals in `include`.
+// Untracked pages remain permanently writable and never fault or enter undo logs. Passing an empty
+// vector restores full-RAM tracking. Drops existing logs/shadows.
+bool SetTrackedRegions(const void* owner, const std::vector<PhysRange>& include);
+bool HasTrackedRegions();
 
 // Takes a snapshot and opens an empty undo log for it. Returns its id (never 0).
 u64 Snapshot();
@@ -80,9 +95,16 @@ bool Has(u64 id);
 // not held.
 using ChangedBlock =
     std::function<void(u32 physical_address, u32 length, const u8* live, const u8* saved)>;
+// Optional filter for Restore: when set, only pages where report_page(physical_page_address) is
+// true invoke `changed`; other pages are restored directly without per-granule callbacks.
+using ReportPageFilter = std::function<bool(u32 physical_page_address)>;
 // `alongside`, if set, runs once during the restore, on a helper thread when one is free; it must
 // not touch tracked RAM (the L1 cache, for one). It runs even when the restore fails.
-bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside = {});
+// When `live_unchanged_since_snapshot` is true, the caller guarantees no guest/host writes landed
+// after the most recent Snapshot(), allowing Restore to skip scanning untouched hot pages.
+bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside = {},
+             const ReportPageFilter& report_page = {},
+             bool live_unchanged_since_snapshot = false);
 // Forgets snapshot `id`; its saved pages merge into the next older snapshot's log. While a worker
 // checksum hashes `id`, the drop waits until it ends.
 void Drop(u64 id);
