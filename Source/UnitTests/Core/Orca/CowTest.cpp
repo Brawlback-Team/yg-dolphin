@@ -737,6 +737,166 @@ void RestoreSkipsWhatAlreadyMatches(bool granules)
   EMM::UninstallExceptionHandler();
 }
 
+// Dropping the newest snapshot leaves the one before it newest. What is saved after that (pages
+// first written then, and hot pages' old bytes logged at the next snapshot) is newer than that
+// snapshot's own saved pages, so a restore to it must still end with its own bytes. Also with
+// every snapshot dropped, and with the shadow compares shared with helper threads.
+void DropNewestKeepsRestoreOrder(bool parallel)
+{
+  if (!EMM::IsExceptionHandlerSupported())
+    GTEST_SKIP() << "no fault handler on this platform";
+  Rollback::Cow::SetGranuleSavesForTest(true);
+  Common::ScopeGuard granules_off([] { Rollback::Cow::SetGranuleSavesForTest(false); });
+  Rollback::Cow::SetParallelDiffPagesForTest(parallel ? 1 : 0);
+  Common::ScopeGuard parallel_off([] { Rollback::Cow::SetParallelDiffPagesForTest(0); });
+  EMM::InstallExceptionHandler();
+  {
+    CowMemory memory;
+    ASSERT_TRUE(memory.Arm());
+    const std::size_t page = Rollback::Cow::PageSize();
+    u8* const p = memory.View(0, 0) + 3 * page;
+
+    // p's first write faults, so `first` saves its whole page; `second` makes p hot (its shadow
+    // holds 1). With `second` dropped, the next snapshot logs p's old byte 1, newer than `first`'s.
+    const u64 first = Rollback::Cow::Snapshot();
+    const std::vector<u8> at_first = memory.Copy();
+    const u64 hash_first = memory.Hash();
+    p[0] = 1;
+    const u64 second = Rollback::Cow::Snapshot();
+    Rollback::Cow::Drop(second);
+    p[0] = 2;
+    Rollback::Cow::Snapshot();
+    p[0] = 3;
+    EXPECT_EQ(Rollback::Cow::Checksum(first), hash_first);
+    ASSERT_TRUE(Rollback::Cow::Restore(first, {}));
+    EXPECT_EQ(memory.Copy(), at_first);
+
+    // Every snapshot dropped: the hot pages' shadows still follow RAM, so the next snapshot's log
+    // holds the bytes of its own moment.
+    Rollback::Cow::Drop(first);
+    p[0] = 4;
+    const u64 only = Rollback::Cow::Snapshot();
+    Rollback::Cow::Drop(only);
+    p[0] = 5;
+    const u64 after = Rollback::Cow::Snapshot();  // no log for p's old bytes
+    const std::vector<u8> at_after = memory.Copy();
+    p[0] = 6;
+    Rollback::Cow::Snapshot();
+    ASSERT_TRUE(Rollback::Cow::Restore(after, [](u32, u32, const u8*, const u8*) {}));
+    EXPECT_EQ(memory.Copy(), at_after);
+
+    // Random writes, snapshots, drops (the newest among them) and restores, against full copies.
+    std::mt19937 rng(17);
+    std::vector<std::pair<u64, std::vector<u8>>> ring;
+    for (int step = 0; step < 400; ++step)
+    {
+      const int writes = static_cast<int>(rng() % 30);
+      for (int w = 0; w < writes; ++w)
+        memory.Write(rng);
+      const u32 action = rng() % 8;
+      if (action == 0 && !ring.empty())
+      {
+        Rollback::Cow::Drop(ring.back().first);
+        ring.pop_back();
+      }
+      else if (action == 1 && ring.size() > 2)
+      {
+        const std::size_t middle = 1 + rng() % (ring.size() - 2);
+        Rollback::Cow::Drop(ring[middle].first);
+        ring.erase(ring.begin() + static_cast<std::ptrdiff_t>(middle));
+      }
+      else if (action == 2 && !ring.empty())
+      {
+        const std::size_t target = rng() % ring.size();
+        for (const auto& [id, copy] : ring)
+          ASSERT_EQ(Rollback::Cow::Checksum(id), Rollback::RamChecksum(
+                                                     {copy.data(), memory.Size(0)},
+                                                     {copy.data() + memory.Size(0), memory.Size(1)}))
+              << "step " << step;
+        if (step % 2)
+          ASSERT_TRUE(Rollback::Cow::Restore(ring[target].first, {}));
+        else
+          ASSERT_TRUE(Rollback::Cow::Restore(ring[target].first,
+                                             [](u32, u32, const u8*, const u8*) {}));
+        ASSERT_EQ(memory.Copy(), ring[target].second) << "step " << step;
+        ring.resize(target + 1);
+      }
+      else
+      {
+        if (ring.size() == 6)
+        {
+          Rollback::Cow::Drop(ring.front().first);
+          ring.erase(ring.begin());
+        }
+        ring.emplace_back(Rollback::Cow::Snapshot(), memory.Copy());
+      }
+    }
+
+    Rollback::Cow::Disarm(&memory);
+  }
+  EMM::UninstallExceptionHandler();
+}
+
+// A restore skips scanning hot pages only on the caller's word that nothing wrote RAM since the
+// newest snapshot. A word given for a snapshot that is no longer the newest is ignored, and so is
+// one contradicted by a host write the tracker saw (here from another thread, into a page that is
+// already writable).
+void LiveUnchangedWordIsChecked()
+{
+  if (!EMM::IsExceptionHandlerSupported())
+    GTEST_SKIP() << "no fault handler on this platform";
+  Rollback::Cow::SetGranuleSavesForTest(true);
+  Common::ScopeGuard granules_off([] { Rollback::Cow::SetGranuleSavesForTest(false); });
+  EMM::InstallExceptionHandler();
+  {
+    CowMemory memory;
+    ASSERT_TRUE(memory.Arm());
+    const std::size_t page = Rollback::Cow::PageSize();
+    u8* const p = memory.View(0, 0) + 5 * page;
+    Rollback::Cow::Snapshot();
+    p[0] = 1;  // faults; p is hot (writable, shadowed) from the next snapshot
+    const u64 older = Rollback::Cow::Snapshot();
+    const std::vector<u8> at_older = memory.Copy();
+    const u64 newer = Rollback::Cow::Snapshot();
+    // Nothing written since `newer`: the word holds.
+    ASSERT_TRUE(Rollback::Cow::Restore(older, {}, {}, {}, newer));
+    EXPECT_EQ(memory.Copy(), at_older);
+
+    // `older` is the newest now; a word still naming `newer` is stale.
+    p[0] = 2;
+    ASSERT_TRUE(Rollback::Cow::Restore(older, {}, {}, {}, newer));
+    EXPECT_EQ(memory.Copy(), at_older);
+
+    // A word for the newest snapshot, but another thread prepared and made a write the caller
+    // can't see.
+    std::thread writer([p] {
+      Rollback::Cow::PrepareHostWrite(p, 64);
+      std::memset(p, 7, 64);
+    });
+    writer.join();
+    ASSERT_TRUE(Rollback::Cow::Restore(older, {}, {}, {}, older));
+    EXPECT_EQ(memory.Copy(), at_older);
+
+    Rollback::Cow::Disarm(&memory);
+  }
+  EMM::UninstallExceptionHandler();
+}
+
+TEST(OrcaCow, DropNewestKeepsRestoreOrder)
+{
+  DropNewestKeepsRestoreOrder(false);
+}
+
+TEST(OrcaCow, DropNewestKeepsRestoreOrderParallel)
+{
+  DropNewestKeepsRestoreOrder(true);
+}
+
+TEST(OrcaCow, LiveUnchangedWordIsChecked)
+{
+  LiveUnchangedWordIsChecked();
+}
+
 TEST(OrcaCow, WriteFaultsRestoreAndChecksum)
 {
   WriteFaultsRestoreAndChecksum(false);

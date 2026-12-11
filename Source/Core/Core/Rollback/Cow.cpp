@@ -25,6 +25,9 @@
 #endif
 #elif defined(_M_ARM_64)
 #include <arm_neon.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #endif
 
 #ifdef _WIN32
@@ -33,6 +36,9 @@
 #else
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
+#if defined(__linux__)
+#include <sched.h>
 #endif
 
 #include "Common/CPUDetect.h"
@@ -82,12 +88,35 @@ bool GRANULE_SAVES = [] {
   return !(value && value[0] == '0');
 }();
 
+// CPUs this process may run on: its affinity mask where the OS has one, else all of them.
+int UsableCpus()
+{
+  int count = static_cast<int>(std::thread::hardware_concurrency());
+#if defined(_WIN32)
+  DWORD_PTR process_mask = 0;
+  DWORD_PTR system_mask = 0;
+  if (GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) && process_mask)
+    count = std::popcount(static_cast<u64>(process_mask));
+#elif defined(__linux__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (sched_getaffinity(0, sizeof(set), &set) == 0)
+    count = CPU_COUNT(&set);
+#endif
+  return count;
+}
+
 // Parallel fused shadow scan (YG_COW_DIFF_THREADS=<n>, 0-8): caller + n helpers.
+// Default: the CPU thread (which runs part 0 itself) and the GPU thread each need a CPU of their
+// own, and Dolphin's other threads (audio, input, the OS) about one more. A helper that has to
+// share a CPU with any of them spins against it and slows the frame instead (measured: 3 helpers
+// on a 2-CPU seat left no idle time). So helpers only take the usable CPUs past 4: none on 4 or
+// fewer, then one per extra CPU, at most 3.
 const int DIFF_THREADS = [] {
   const char* value = std::getenv("YG_COW_DIFF_THREADS");
   if (value && *value)
     return std::clamp(std::atoi(value), 0, 8);
-  return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 3, 0, 3);
+  return std::clamp(UsableCpus() - 4, 0, 3);
 }();
 // Below this many hot pages the hand-off costs more than it saves. Tests lower it.
 std::size_t s_min_parallel_pages = 128;
@@ -123,6 +152,8 @@ inline void CpuPause()
 {
 #if defined(_M_X86_64)
   _mm_pause();
+#elif defined(_M_ARM_64) && defined(_MSC_VER)
+  __yield();
 #elif defined(_M_ARM_64)
   asm volatile("yield" ::: "memory");
 #endif
@@ -131,22 +162,18 @@ inline void CpuPause()
 #if defined(_M_X86_64)
 bool HasAVX2()
 {
-  static const bool avx2 = [] {
-#if defined(__GNUC__) || defined(__clang__)
-    return __builtin_cpu_supports("avx2") != 0;
-#elif defined(_MSC_VER)
-    int info[4]{};
-    __cpuidex(info, 7, 0);
-    return cpu_info.bAVX && (info[1] & (1 << 5)) != 0;
-#else
-    return false;
-#endif
-  }();
-  return avx2;
+  return cpu_info.bAVX2;
 }
 #endif
 
 // ---- Low-latency atomic thread pool (brief spin, then C++20 atomic::wait) ----
+
+// How many CpuPause() calls an idle helper makes before it sleeps in atomic::wait. A pause takes
+// about 10 to 150 cycles depending on the core, so this is a few to roughly a hundred
+// microseconds: long enough to catch the next job of the same save or load (a save's diff right
+// after a load's sync) without a kernel wake-up, short enough that a helper between frames
+// sleeps and costs nothing.
+constexpr int SPINS_BEFORE_WAIT = 1500;
 
 class DiffPool
 {
@@ -184,7 +211,7 @@ private:
       int spins = 0;
       while (m_generation.load(std::memory_order_acquire) == seen)
       {
-        if (++spins < 1500)
+        if (++spins < SPINS_BEFORE_WAIT)
         {
           CpuPause();
           continue;
@@ -303,6 +330,9 @@ struct SnapLog
   std::array<PartSlice, MAX_PARTS> parts;
   u32 active_parts = 0;
   std::vector<std::unique_ptr<SnapLog>> merged_after;
+  // Set while this is the newest snapshot's log and the newest snapshot dropped into it (the last
+  // of merged_after) still takes new entries (OpenLog).
+  bool tail_open = false;
 
   void Reset(u64 new_id)
   {
@@ -312,6 +342,7 @@ struct SnapLog
       parts[i].Reset();
     active_parts = 0;
     merged_after.clear();
+    tail_open = false;
   }
 };
 
@@ -331,7 +362,7 @@ struct HotPage
   u32 physical;
   u8 heat;
   u8 full_granules;  // 1 if every byte of the page is tracked
-  u16 has_partial;   // 1 if any granule in the page has a partial byte mask
+  bool has_partial;  // if any granule in the page has a partial byte mask
 };
 
 // Precomputed 64-byte mask for one partial granule (0xFF = tracked byte, 0x00 = untracked byte).
@@ -409,7 +440,9 @@ struct Tracker
   std::vector<u32> report_pages;
   std::vector<u32> report_slot;
   std::vector<u8> report_targets;
-  bool dirty_since_snapshot = true;
+  std::vector<u8> dirty_scratch;
+  // Atomic: PrepareHostWrite's CPU-thread fast path sets it without the lock.
+  std::atomic<bool> dirty_since_snapshot{true};
 
   // Gameplay-only region filter (SetTrackedRegions): flat mask tables, zero unordered_map.
   bool region_filtered = false;
@@ -1057,15 +1090,37 @@ const u8* NewestFaultPreImage(const Tracker& t, std::size_t page)
   return LoggedWholeInNewest(t, page) ? t.fault_recorded_ptr[page] : nullptr;
 }
 
+// The log new entries go to (needs a log). Normally the newest snapshot's. After the newest
+// snapshot was dropped into it, the dropped log instead: what is saved from then on is of a later
+// moment than the newest snapshot's own entries, and Restore applies merged_after before them.
+SnapLog& OpenLog(Tracker& t)
+{
+  SnapLog* log = t.logs.back().get();
+  while (log->tail_open)
+    log = log->merged_after.back().get();
+  return *log;
+}
+
+// A new snapshot is about to be taken: the newest log and any open tail under it take no more.
+void CloseOpenLog(Tracker& t)
+{
+  if (t.logs.empty())
+    return;
+  for (SnapLog* log = t.logs.back().get(); log->tail_open;)
+  {
+    log->tail_open = false;
+    log = log->merged_after.back().get();
+  }
+}
+
 bool RecordWholePageInNewest(Tracker& t, std::size_t page, const u8* contents)
 {
   if (t.logs.empty() || LoggedWholeInNewest(t, page))
     return false;
   u8* const buf = TakeFaultBuffer(t);
   std::memcpy(buf, contents, t.page_size);
-  SnapLog& newest = *t.logs.back();
-  newest.fault_entries.push_back(FaultEntry{static_cast<u32>(page), buf});
-  t.fault_recorded_in[page] = newest.id;
+  OpenLog(t).fault_entries.push_back(FaultEntry{static_cast<u32>(page), buf});
+  t.fault_recorded_in[page] = t.logs.back()->id;
   t.fault_recorded_ptr[page] = buf;
   return true;
 }
@@ -1094,6 +1149,31 @@ void ClearFaultRecordedMarks(Tracker& t, const SnapLog& log)
   }
   for (const auto& sub : log.merged_after)
     ClearFaultRecordedMarks(t, *sub);
+}
+
+// Forgets the snapshot whose log `it` is (Drop, and a drop that waited for a worker checksum).
+void DropLog(Tracker& t, std::deque<std::unique_ptr<SnapLog>>::iterator it)
+{
+  if (it == t.logs.begin())
+  {
+    // O(1) FIFO ring eviction: recycle the oldest SnapLog without touching anything else.
+    if (t.logs.size() == 1)
+      ClearFaultRecordedMarks(t, **it);
+    RecycleLog(t, std::move(*it));
+    t.logs.pop_front();
+    return;
+  }
+  // Non-oldest drop: O(1) attach onto the older SnapLog's `merged_after` chain.
+  const bool was_newest = std::next(it) == t.logs.end();
+  SnapLog& older = **std::prev(it);
+  older.merged_after.push_back(std::move(*it));
+  t.logs.erase(it);
+  if (was_newest)
+  {
+    // The dropped log keeps taking entries until the next snapshot (OpenLog).
+    older.tail_open = true;
+    MarkFaultEntriesRecordedIn(t, older, older.id);
+  }
 }
 
 // Visits every entry in `log` in strict reverse chronological order (newest -> oldest).
@@ -1241,10 +1321,13 @@ void FinalizeHotPages(Tracker& t, bool update_heat)
     return;
   if (t.logs.empty())
   {
-    // No snapshot log open yet: just sync shadows if needed.
+    // Every snapshot was dropped, so there is no log for the old bytes; the shadows must still
+    // catch up with RAM, or the next log would get bytes older than its snapshot.
+    for (const HotPage& hp : t.hot_pages)
+      std::memcpy(hp.shadow, hp.live, t.page_size);
     return;
   }
-  SnapLog& newest = *t.logs.back();
+  SnapLog& newest = OpenLog(t);
   const std::size_t n = t.hot_pages.size();
   const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
   const std::size_t parts =
@@ -1373,7 +1456,7 @@ void PromoteOpenPages(Tracker& t)
     std::memcpy(shad, live, t.page_size);
     t.shadow[page] = shad;
     const u8 full = (!t.region_filtered || t.page_full_granules[page]) ? 1 : 0;
-    const u16 partial = (t.region_filtered && t.page_partial[page]) ? 1 : 0;
+    const bool partial = t.region_filtered && t.page_partial[page];
     t.hot_pages.push_back(
         HotPage{live, shad, page, PhysicalOf(t, page), t.heat[page], full, partial});
     ++t.counters.pages_copied;
@@ -1572,6 +1655,7 @@ void ResetLocked(Tracker& t)
   t.report_pages.clear();
   t.report_slot.clear();
   t.report_targets.clear();
+  t.dirty_scratch.clear();
   t.dirty_since_snapshot = true;
   t.region_filtered = false;
   t.page_tracked.clear();
@@ -1841,6 +1925,7 @@ u64 Snapshot()
   ReserveFaultBuffers(t, t.open_unshadowed.size() + RESERVE_PAGES);
   FinalizeHotPages(t, true);
   SettleAndReprotect(t, true);
+  CloseOpenLog(t);
   const u64 id = t.next_id++;
   t.logs.push_back(TakeLog(t, id));
   PromoteOpenPages(t);
@@ -1856,7 +1941,7 @@ bool Has(u64 id)
 }
 
 bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside,
-             const ReportPageFilter& report_page, bool live_unchanged_since_snapshot)
+             const ReportPageFilter& report_page, u64 live_unchanged_since)
 {
   Tracker& t = T();
   std::lock_guard lock(t.lock);
@@ -1869,8 +1954,8 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
   }
 
   const std::size_t start_idx = static_cast<std::size_t>(first_it - t.logs.begin());
-  const bool live_clean =
-      live_unchanged_since_snapshot && !t.dirty_since_snapshot && t.open_unshadowed.empty();
+  const bool live_clean = live_unchanged_since != 0 && live_unchanged_since == t.logs.back()->id &&
+                          !t.dirty_since_snapshot && t.open_unshadowed.empty();
   const bool has_changed = static_cast<bool>(changed);
   bool alongside_ran = false;
 
@@ -2074,8 +2159,10 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
       }
       else
       {
-        // Unfiltered callback (e.g., CowTest): check every shadowed page not already in report_pages.
-        std::vector<u8> dirty(n, 0);
+        // Every changed granule is reported (no report_page filter, e.g. when compiled code may
+        // not be kept): check every shadowed page not already in report_pages.
+        std::vector<u8>& dirty = t.dirty_scratch;
+        dirty.assign(n, 0);
         const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
         const auto scan_range = [&](std::size_t lo, std::size_t hi) {
           for (std::size_t i = lo; i < hi; ++i)
@@ -2199,24 +2286,8 @@ void Drop(u64 id)
     return;
   }
   const auto it = FindLog(t, id);
-  if (it == t.logs.end())
-    return;
-  if (it == t.logs.begin())
-  {
-    // O(1) FIFO ring eviction: recycle the oldest SnapLog without touching anything else.
-    if (t.logs.size() == 1)
-      ClearFaultRecordedMarks(t, **it);
-    RecycleLog(t, std::move(*it));
-    t.logs.pop_front();
-    return;
-  }
-  // Non-oldest drop: O(1) attach onto the older SnapLog's `merged_after` chain.
-  const bool was_newest = std::next(it) == t.logs.end();
-  auto older = std::prev(it);
-  (*older)->merged_after.push_back(std::move(*it));
-  t.logs.erase(it);
-  if (was_newest)
-    MarkFaultEntriesRecordedIn(t, **older, (*older)->id);
+  if (it != t.logs.end())
+    DropLog(t, it);
 }
 
 std::optional<u64> Checksum(u64 id, std::vector<u16>* blocks)
@@ -2356,25 +2427,7 @@ void ChecksumWorker(u64 id)
   t.lock.LockBehindOthers();
   std::lock_guard lock(t.lock, std::adopt_lock);
   if (t.job_drop_pending && t.owner && HasLog(t, id))
-  {
-    const auto it = FindLog(t, id);
-    if (it == t.logs.begin())
-    {
-      if (t.logs.size() == 1)
-        ClearFaultRecordedMarks(t, **it);
-      RecycleLog(t, std::move(*it));
-      t.logs.pop_front();
-    }
-    else
-    {
-      const bool was_newest = std::next(it) == t.logs.end();
-      auto older = std::prev(it);
-      (*older)->merged_after.push_back(std::move(*it));
-      t.logs.erase(it);
-      if (was_newest)
-        MarkFaultEntriesRecordedIn(t, **older, (*older)->id);
-    }
-  }
+    DropLog(t, FindLog(t, id));
   t.job_id = 0;
   t.job_drop_pending = false;
   t.done_id = id;
@@ -2524,6 +2577,9 @@ void PrepareHostWrite(const void* ptr, std::size_t size)
     const std::size_t last = static_cast<std::size_t>(end - 1 - view.base) / t.page_size;
     for (std::size_t page = first; page <= last; ++page)
       OpenPage(t, v, view.first_page + page);
+    // Also when every page was open already (OpenPage then returns early): the write may land in
+    // a hot page, which only a scan would see.
+    t.dirty_since_snapshot = true;
     return;
   }
 }
