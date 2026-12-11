@@ -239,6 +239,11 @@ bool RingPort::LoadImage(MachineImage image, int frame)
   return m_ring.LoadMachineImage(m_system, std::move(image), frame);
 }
 
+void RingPort::SetResimIntermediate(bool intermediate)
+{
+  Rollback::SetResimIntermediate(intermediate);
+}
+
 void RingPort::SetResimulating(bool resimulating)
 {
   // While re-running, emulation is unthrottled, rendering is skipped and audio is dropped.

@@ -163,6 +163,7 @@ public:
     m_pads = pads;
   }
   void SetResimulating(bool resimulating) override { m_resimulating = resimulating; }
+  void SetResimIntermediate(bool intermediate) override { m_intermediate = intermediate; }
   std::optional<u64> SnapshotChecksum(int frame) override
   {
     if (frame < dropped_before)
@@ -199,6 +200,7 @@ public:
       for (u8 b : pad)
         h = Mix(h, b);
     m_state = h;
+    m_runs.push_back({m_resimulating, m_intermediate});
     // A bug that corrupts this frame on every run, re-runs included.
     if (m_corrupt_at == m_pads_frame)
       m_state ^= 1;
@@ -238,6 +240,9 @@ public:
   int m_pads_frame = -1;
   Pads m_pads{};
   bool m_resimulating = false;
+  bool m_intermediate = false;
+  // Per frame run, in order: whether it was a re-run, and whether it was marked intermediate.
+  std::vector<std::pair<bool, bool>> m_runs;
   int m_pacing_resets = 0;
   // Every StretchPacing call: per frame, and how many frames.
   std::vector<std::pair<std::chrono::microseconds, int>> m_stretches;
@@ -1275,6 +1280,32 @@ TEST(OrcaSession, ChecksumsGoOnPastDroppedSnapshots)
   }
   EXPECT_GT(match.a->session.GetStats().checksums_skipped, 0);
   EXPECT_EQ(match.b->session.GetStats().checksums_skipped, 0);
+}
+
+TEST(OrcaSession, OnlyTheLastRerunFrameIsNotIntermediate)
+{
+  // A frame marked intermediate is a re-run frame that another re-run frame follows. Every re-run
+  // frame but the last of its rollback is marked: unmarked re-run frames followed by another re-run
+  // happen only where a new rollback starts right after one ends (at most once per rollback).
+  Match match(Config{}, 4, 3);
+  match.Play(1200);
+  for (const Player* p : {match.a.get(), match.b.get()})
+  {
+    const auto& runs = p->game.m_runs;
+    int intermediate = 0;
+    int unmarked_inside = 0;
+    for (size_t i = 0; i + 1 < runs.size(); ++i)
+    {
+      const auto [rerun, marked] = runs[i];
+      const bool next_rerun = runs[i + 1].first;
+      if (marked)
+        EXPECT_TRUE(rerun && next_rerun) << "run " << i;
+      intermediate += marked;
+      unmarked_inside += rerun && next_rerun && !marked;
+    }
+    EXPECT_GT(intermediate, 10);
+    EXPECT_LE(unmarked_inside, p->session.GetStats().rollbacks);
+  }
 }
 
 TEST(OrcaSession, LatencyBeyondTheWindowStalls)
