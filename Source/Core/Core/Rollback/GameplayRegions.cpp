@@ -316,6 +316,15 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
   return s_cached;
 }
 
+// True when the current scene's name is `name`; reads it in place (called every frame).
+bool SceneIs(const GuestReader& g, const char* name)
+{
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto name_ptr = scene ? g.Ptr32(*scene) : std::nullopt;
+  return name_ptr && g.EqualsCStr(*name_ptr, name, static_cast<u32>(std::strlen(name)));
+}
+
 std::vector<HeapInfo> ReadHeapTable(const GuestReader& g)
 {
   std::vector<HeapInfo> out;
@@ -507,7 +516,7 @@ bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame)
 bool IsGameSet(Core::System& system)
 {
   const GuestReader g(system.GetMemory());
-  if (CurrentSceneName(g) != "scMelee")
+  if (!SceneIs(g, "scMelee"))
     return false;
   const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
   const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
@@ -518,12 +527,12 @@ bool IsGameSet(Core::System& system)
 
 bool IsOnCharacterSelect(Core::System& system)
 {
-  return CurrentSceneName(GuestReader(system.GetMemory())) == "scSelctCharacter";
+  return SceneIs(GuestReader(system.GetMemory()), "scSelctCharacter");
 }
 
 bool IsInMeleeScene(Core::System& system)
 {
-  return CurrentSceneName(GuestReader(system.GetMemory())) == "scMelee";
+  return SceneIs(GuestReader(system.GetMemory()), "scMelee");
 }
 
 std::array<bool, 4> HumanPortsInMatch(Core::System& system)

@@ -91,11 +91,12 @@ using ChangedBlock =
 using ReportPageFilter = std::function<bool(u32 physical_page_address)>;
 // `alongside`, if set, runs once during the restore, on a helper thread when one is free; it must
 // not touch tracked RAM (the L1 cache, for one). It runs even when the restore fails.
-// When `live_unchanged_since_snapshot` is true, the caller guarantees no guest/host writes landed
-// after the most recent Snapshot(), allowing Restore to skip scanning untouched hot pages.
+// `live_unchanged_since`, if not 0, is the id of a snapshot after which the caller guarantees no
+// guest or host write landed in RAM. It lets Restore skip scanning hot pages, but only while that
+// snapshot is still the newest and no write the tracker saw (a fault, PrepareHostWrite) says
+// otherwise.
 bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside = {},
-             const ReportPageFilter& report_page = {},
-             bool live_unchanged_since_snapshot = false);
+             const ReportPageFilter& report_page = {}, u64 live_unchanged_since = 0);
 // Forgets snapshot `id`; its saved pages merge into the next older snapshot's log. While a worker
 // checksum hashes `id`, the drop waits until it ends.
 void Drop(u64 id);
