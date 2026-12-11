@@ -119,6 +119,12 @@ u64 SkippedPasses();
 namespace DirectPads
 {
 bool Enabled();
+// Enabled() and the running profile is Brawl/P+'s (frame hook 0x80017504), whose RAM layout the
+// injection and the pad-thread hook assume.
+bool Active();
+// "|direct_pads" while Active(), else empty: the game reads its pads a frame earlier with it on, so
+// players with it on and off must not meet in a session.
+std::string KeyPart();
 void HostDecodePadSlot(const GCPadStatus& st, u16 light, u8* pad);
 void ApplyAtLoopTop(Core::System& system, const std::array<GCPadStatus, 4>& pads);
 void OnPadThreadUpdated(Core::System& system);

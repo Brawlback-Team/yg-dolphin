@@ -168,7 +168,7 @@ std::string UxKeyPart(int engine, int game)
 std::string CompatibilityKeyParts()
 {
   if (const Profile* profile = ActiveProfile(); profile && profile->mod)
-    return ModKeyParts(*profile) + Rollback::GameplayKeyPart();
+    return ModKeyParts(*profile) + Rollback::GameplayKeyPart() + Rollback::DirectPads::KeyPart();
   std::string parts = fmt::format("orca|{}|", Common::GetScmRevGitStr());
   if (const Profile* profile = ActiveProfile())
   {
@@ -235,6 +235,8 @@ std::string CompatibilityKeyParts()
   parts += RunningUxKeyPart();
   // Gameplay-only snapshots and their region set.
   parts += Rollback::GameplayKeyPart();
+  // Settings that change when the game reads its pads (Rollback/GameplayRegions.h).
+  parts += Rollback::DirectPads::KeyPart();
   return parts;
 }
 

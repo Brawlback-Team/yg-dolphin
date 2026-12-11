@@ -1180,24 +1180,23 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   if (Orca::SessionActive())
     guard.GetSystem().GetSerialInterface().RelatchInputs();
 
-  if (DirectPads::Enabled())
+  if (DirectPads::Active())
   {
-    if (IsInMeleeGameplay(guard.GetSystem(), 1))
+    // Only pads a session or harness script supplies for every port: without them (plain play),
+    // the game keeps reading the controllers itself.
+    std::array<GCPadStatus, 4> pads{};
+    bool supplied = true;
+    for (int p = 0; p < 4 && supplied; ++p)
     {
-      std::array<GCPadStatus, 4> pads{};
-      for (int p = 0; p < 4; ++p)
-      {
-        if (const auto ov = InputOverride(p))
-          pads[p] = *ov;
-        else
-          pads[p] = Orca::Net::DecodePad(Orca::Net::Pad{});
-      }
+      if (const auto ov = InputOverride(p))
+        pads[p] = *ov;
+      else
+        supplied = false;
+    }
+    if (supplied && IsInMeleeGameplay(guard.GetSystem(), 1))
       DirectPads::ApplyAtLoopTop(guard.GetSystem(), pads);
-    }
     else
-    {
       DirectPads::Clear();
-    }
   }
 
   // Presentation diagnostics include menus, loads and transitions without match warm-up.

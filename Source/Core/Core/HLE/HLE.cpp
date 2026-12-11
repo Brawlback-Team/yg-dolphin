@@ -126,7 +126,7 @@ void PatchFixedFunctions(Core::System& system)
       Patch(system, hook, "OrcaFrameBoundary");
       NOTICE_LOG_FMT(ROLLBACK, "{}: frame boundary hook at {:08x}{}", profile->game_id, hook,
                      word == profile->frame_hook_word ? "" : " (live once the game is loaded)");
-      if (Rollback::DirectPads::Enabled() && hook == 0x80017504u)
+      if (Rollback::DirectPads::Active())
       {
         Patch(system, 0x8002ba84u, "OrcaPadThreadUpdated");
         NOTICE_LOG_FMT(ROLLBACK, "{}: direct pad-thread hook at 8002ba84", profile->game_id);

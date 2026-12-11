@@ -22,6 +22,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/Swap.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Orca/Profile.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/CssReload.h"
 #include "Core/System.h"
@@ -866,6 +867,7 @@ namespace DirectPads
 {
 namespace
 {
+constexpr u32 BRAWL_FRAME_HOOK = 0x80017504u;
 constexpr u32 PAD_SYSTEM_PTR = 0x805A0040u;  // gfPadSystem* (0x805BACC0)
 constexpr u32 PAD_STATUS = 0x805BAD00u;      // gfPadStatus[8], stride 0x40
 constexpr u32 PAD_STRIDE = 0x40u;
@@ -949,6 +951,17 @@ bool Enabled()
     return v && v[0] == '1';
   }();
   return on;
+}
+
+bool Active()
+{
+  const Orca::Profile* profile = Orca::ActiveProfile();
+  return Enabled() && profile && profile->frame_hook == BRAWL_FRAME_HOOK;
+}
+
+std::string KeyPart()
+{
+  return Active() ? "|direct_pads" : "";
 }
 
 void HostDecodePadSlot(const GCPadStatus& st, u16 light, u8* pad)
