@@ -146,6 +146,9 @@ struct RegionSetSpec
   std::vector<VirtRange> add;
   std::vector<VirtRange> remove;
   std::vector<VirtRange> exclude;
+  // [address, word]: code the set depends on (a game patch). Without every word in RAM the match
+  // keeps whole-machine snapshots.
+  std::vector<std::pair<u32, u32>> require_words;
 };
 
 std::optional<u32> ParseJsonU32(const picojson::value& v)
@@ -266,6 +269,21 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
   {
     ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid range entry in {}", path);
     return std::nullopt;
+  }
+  if (const auto* v = get("require_words"); v && v->is<picojson::array>())
+  {
+    for (const auto& e : v->get<picojson::array>())
+    {
+      const bool pair = e.is<picojson::array>() && e.get<picojson::array>().size() >= 2;
+      const auto addr = pair ? ParseJsonU32(e.get<picojson::array>()[0]) : std::nullopt;
+      const auto word = pair ? ParseJsonU32(e.get<picojson::array>()[1]) : std::nullopt;
+      if (!addr || !word || !IsMemAddr(*addr, 4))
+      {
+        ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid require_words entry in {}", path);
+        return std::nullopt;
+      }
+      spec.require_words.emplace_back(*addr, *word);
+    }
   }
 
   s_cached = std::move(spec);
@@ -463,6 +481,17 @@ std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& syst
     return std::nullopt;
 
   const GuestReader g(system.GetMemory());
+  for (const auto& [addr, word] : spec->require_words)
+  {
+    if (g.U32(addr) != word)
+    {
+      WARN_LOG_FMT(ROLLBACK,
+                   "GameplayRegions: {} needs {:08x} at {:08x} (a game patch); whole-machine "
+                   "snapshots this match",
+                   spec->name, word, addr);
+      return std::nullopt;
+    }
+  }
   const auto heaps = ReadHeapTable(g);
 
   std::vector<PhysRange> include;

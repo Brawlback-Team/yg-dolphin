@@ -143,7 +143,15 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
   const auto updated = Orca::UX::ParseGamePatches(b, &error);
   ASSERT_TRUE(original) << error;
   ASSERT_TRUE(updated) << error;
-  ASSERT_EQ(original->size(), updated->size());
+  // PPLUS321 adds one group at the end: pads read on the main thread (16 words).
+  ASSERT_EQ(original->size() + 16, updated->size());
+  for (size_t i = original->size(); i < updated->size(); ++i)
+  {
+    const auto& extra = (*updated)[i];
+    EXPECT_TRUE(extra.original.has_value());
+    EXPECT_TRUE((extra.address >= 0x80028B20 && extra.address <= 0x80028B58) ||
+                extra.address == 0x800171CC);
+  }
   unsigned moved = 0;
   for (size_t i = 0; i < original->size(); ++i)
   {

@@ -374,3 +374,29 @@ end
 8117C980 A003066C A003066C    # lhz    r0, 0x66C(r3) (guard)
 8117C984 2C000000 2C000032    # cmpwi  r0, 0 -> 50: right stops at 50
 8117C988 418200B0 408100B0    # beq -> ble 0x8117CA38 (the handler's end)
+
+# Pads read on the main thread, once per frame (TEMP-E1B: rollback determinism). Brawl reads pads
+# on gfPadReadThread, woken by a periodic OS alarm whose callback (gfPadSystem::_alarmCallback,
+# 0x80028B20) also counts frames at gfPadSystem+0x30; mainLoopSub turns that count into 1 to 3
+# game steps, and the thread pushes each read into gfPadStatusQueue, which updateGame pops. Which
+# read a frame pops, and how many steps it runs, so depend on where the alarm falls in the frame,
+# and a rollback re-run doesn't repeat the original's timing. Instead: the callback only does its
+# tail call (Network's alarmCallback, which ignores its arguments), and the main loop, at the top of
+# each frame (mainLoopSub's call to gfPadSystem::updateSystem), reads the pads (updateLow), counts
+# the frame, then calls updateSystem. The rest of the callback holds that code.
+80028B20 9421FFF0 4811E060    # b      0x80146B80 (Network alarmCallback)
+80028B24 7C0802A6 9421FFF0    # stwu   r1, -0x10(r1)
+80028B28 90010014 7C0802A6    # mflr   r0
+80028B2C 808DBC20 90010014    # stw    r0, 0x14(r1)
+80028B30 80640030 90610008    # stw    r3, 0x8(r1) (gfPadSystem)
+80028B34 38030001 48000905    # bl     0x80029438 (gfPadSystem::updateLow: read, push)
+80028B38 90040030 80610008    # lwz    r3, 0x8(r1)
+80028B3C 806DBC20 80830030    # lwz    r4, 0x30(r3)
+80028B40 80630B54 38840001    # addi   r4, r4, 1
+80028B44 2C030000 90830030    # stw    r4, 0x30(r3) (one frame counted)
+80028B48 4182000C 480016C9    # bl     0x8002A210 (gfPadSystem::updateSystem)
+80028B4C 38630008 80010014    # lwz    r0, 0x14(r1)
+80028B50 481B8815 7C0803A6    # mtlr   r0
+80028B54 3C00804A 38210010    # addi   r1, r1, 0x10
+80028B58 3460EBE0 4E800020    # blr
+800171CC 48013045 48011959    # bl     0x80028B24 (was bl gfPadSystem::updateSystem)
