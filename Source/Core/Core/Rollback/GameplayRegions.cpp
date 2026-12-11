@@ -191,14 +191,9 @@ bool ParseRangeArray(const picojson::value* v, std::vector<VirtRange>* out)
   return true;
 }
 
-std::optional<RegionSetSpec> LoadRegionSetSpec()
+// The region set file: YG_GAMEPLAY_REGIONS as a path, or as a name under Sys/Rollback/.
+std::string RegionSetPath()
 {
-  static std::optional<RegionSetSpec> s_cached;
-  static bool s_attempted = false;
-  if (s_attempted)
-    return s_cached;
-  s_attempted = true;
-
   const char* env_path = std::getenv("YG_GAMEPLAY_REGIONS");
   std::string path =
       (env_path && *env_path) ? std::string(env_path) : std::string("brawl-gameplay");
@@ -208,7 +203,18 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
       path += ".json";
     path = File::GetSysDirectory() + "Rollback/" + path;
   }
+  return path;
+}
 
+std::optional<RegionSetSpec> LoadRegionSetSpec()
+{
+  static std::optional<RegionSetSpec> s_cached;
+  static bool s_attempted = false;
+  if (s_attempted)
+    return s_cached;
+  s_attempted = true;
+
+  const std::string path = RegionSetPath();
   std::string json;
   if (!File::ReadFileToString(path, json))
   {
@@ -411,6 +417,16 @@ bool GameplayOnlyEnabled()
     return false;
   }();
   return enabled;
+}
+
+std::string GameplayKeyPart()
+{
+  if (!GameplayOnlyEnabled())
+    return {};
+  std::string contents;
+  if (!File::ReadFileToString(RegionSetPath(), contents))
+    return "|gameplay=-";
+  return fmt::format("|gameplay={:016x}", XXH3_64bits(contents.data(), contents.size()));
 }
 
 u32 CurrentMeleeGameFrame(Core::System& system)

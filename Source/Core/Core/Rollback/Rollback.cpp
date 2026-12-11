@@ -255,6 +255,20 @@ u64 RamChecksum(std::span<const u8> mem1, std::span<const u8> mem2, std::vector<
   return hash;
 }
 
+bool UsesGameplayChecksum(Core::System& system)
+{
+  return GameplayOnlyEnabled() && IsInMeleeGameplay(system, 30);
+}
+
+u64 ComparableRamChecksum(Core::System& system)
+{
+  if (Cow::HasTrackedRegions() || UsesGameplayChecksum(system))
+    return GameplayStateHash(system);
+  auto& memory = system.GetMemory();
+  return RamChecksum({memory.GetRAM(), memory.GetRamSize()},
+                     {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
+}
+
 bool InSnapshotDoState()
 {
   return s_in_snapshot.load(std::memory_order_relaxed);
@@ -370,6 +384,8 @@ void SnapshotRing::Reset(Core::System& system)
   Cow::Disarm(this);
   m_cow.reset();
   m_gameplay_mode = false;
+  m_switch_frame = -1;
+  m_gameplay_unavailable = false;
   m_next = 0;
   // A worker checksum still running is abandoned with the snapshots; a later session's frame of
   // the same number must not take its result.
@@ -379,17 +395,28 @@ void SnapshotRing::Reset(Core::System& system)
     nand->JournalStop();
 }
 
-bool SnapshotRing::Save(Core::System& system, s64 frame)
+bool SnapshotRing::WouldSwitch(Core::System& system) const
+{
+  if (!m_cow.value_or(false) || !GameplayOnlyEnabled())
+    return false;
+  const bool want_gameplay = IsInMeleeGameplay(system, 30);
+  return want_gameplay ? !m_gameplay_mode && !m_gameplay_unavailable : m_gameplay_mode;
+}
+
+bool SnapshotRing::Save(Core::System& system, s64 frame, bool may_switch)
 {
   bool armed_now;
   const bool cow = UseCow(system, &armed_now);
 
   // Transition cleanly into or out of gameplay-only CoW mode on scMelee boundaries.
-  if (cow && GameplayOnlyEnabled())
+  if (cow && may_switch && GameplayOnlyEnabled())
   {
     const bool want_gameplay = IsInMeleeGameplay(system, 30);
-    if (want_gameplay && !m_gameplay_mode)
+    if (!want_gameplay)
+      m_gameplay_unavailable = false;
+    if (want_gameplay && !m_gameplay_mode && !m_gameplay_unavailable)
     {
+      m_gameplay_unavailable = true;
       if (const auto resolved = ResolveGameplayRegions(system);
           resolved && Cow::SetTrackedRegions(this, resolved->include))
       {
@@ -401,6 +428,8 @@ bool SnapshotRing::Save(Core::System& system, s64 frame)
         }
         m_next = 0;
         m_gameplay_mode = true;
+        m_gameplay_unavailable = false;
+        m_switch_frame = frame;
         NOTICE_LOG_FMT(ROLLBACK,
                        "Rollback: entered gameplay-only CoW mode ({}, {:.2f} MiB, {} ranges) at "
                        "frame {}",
@@ -419,6 +448,7 @@ bool SnapshotRing::Save(Core::System& system, s64 frame)
       }
       m_next = 0;
       m_gameplay_mode = false;
+      m_switch_frame = frame;
       NOTICE_LOG_FMT(ROLLBACK, "Rollback: left gameplay-only CoW mode at frame {}", frame);
     }
   }
@@ -433,6 +463,9 @@ bool SnapshotRing::Save(Core::System& system, s64 frame)
   m_last = static_cast<std::size_t>(slot - m_slots.data());
   Forget(slot);
   slot->gameplay_only = false;
+  slot->gameplay_hash.reset();
+  if (m_gameplay_mode || UsesGameplayChecksum(system))
+    slot->gameplay_hash = GameplayStateHash(system);
 
   const auto ms = [](auto from, auto to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
@@ -453,6 +486,13 @@ bool SnapshotRing::Save(Core::System& system, s64 frame)
       slot->cpu_regs.spr[i] = ppc.spr[kGameplaySPRs[i]];
     slot->cpu_regs.pc = ppc.pc;
     slot->cpu_regs.npc = ppc.npc;
+    {
+      const auto& timing = system.GetCoreTiming();
+      const u64 elapsed = timing.GetTicks() - timing.GetFakeTBStartTicks();
+      slot->cpu_regs.time_base =
+          timing.GetFakeTBStartValue() + elapsed / SystemTimers::TIMER_RATIO;
+      slot->cpu_regs.time_base_ticks = elapsed % SystemTimers::TIMER_RATIO;
+    }
     slot->state_size = 0;
     slot->gameplay_only = true;
     const auto t1 = std::chrono::steady_clock::now();
@@ -630,6 +670,10 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
       ppc.spr[kGameplaySPRs[i]] = slot->cpu_regs.spr[i];
     ppc.pc = slot->cpu_regs.pc;
     ppc.npc = slot->cpu_regs.npc;
+    // The clock goes on from where it was at the save (Slot::CpuRegs::time_base).
+    auto& timing = system.GetCoreTiming();
+    timing.SetFakeTBStartValue(slot->cpu_regs.time_base);
+    timing.SetFakeTBStartTicks(timing.GetTicks() - slot->cpu_regs.time_base_ticks);
   }
   else
   {
@@ -739,6 +783,12 @@ bool SnapshotRing::LoadMachineImage(Core::System& system, MachineImage image, s6
 std::optional<u64> SnapshotRing::RamChecksum(s64 frame, std::vector<u16>* blocks) const
 {
   const Slot* slot = Find(frame);
+  if (slot && slot->gameplay_hash)
+  {
+    if (blocks)
+      blocks->clear();
+    return slot->gameplay_hash;
+  }
   if (!slot || slot->state_size == 0)
     return std::nullopt;
   // Copy-on-write snapshots keep no full copy: rebuild RAM from live RAM plus the undo logs.
@@ -767,8 +817,8 @@ std::optional<u64> SnapshotRing::RamChecksumAsync(s64 frame, std::vector<u16>* b
     // Abandoned, or another frame's: start over for this one.
   }
   const Slot* slot = Find(frame);
-  if (!slot || slot->state_size == 0)
-    return std::nullopt;
+  if (!slot || slot->gameplay_hash || slot->state_size == 0)
+    return RamChecksum(frame, blocks);
   if (slot->cow_id == 0 || !Cow::StartChecksum(slot->cow_id))
     return RamChecksum(frame, blocks);
   m_checksum_cow_id = slot->cow_id;

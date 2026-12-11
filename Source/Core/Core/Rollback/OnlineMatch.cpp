@@ -391,13 +391,10 @@ void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimul
   if (restored)
     replay.checksums.erase(replay.checksums.lower_bound(frame), replay.checksums.end());
   on_frame(frame, resimulating, ports, read_own);
+  // With gameplay-only snapshots a re-run restores only part of RAM, so the gameplay state is
+  // hashed instead: a re-run frame then hashes the same as its first run.
   if (frame % 60 == 0 && replay.first_frame >= 0)
-  {
-    auto& memory = system.GetMemory();
-    replay.checksums[frame] = RamChecksum(
-        {memory.GetRAM(), memory.GetRamSize()},
-        {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
-  }
+    replay.checksums[frame] = ComparableRamChecksum(system);
 }
 
 // The local pad the last boundary read, for set over's B and Start.

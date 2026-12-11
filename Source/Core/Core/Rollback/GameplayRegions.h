@@ -37,6 +37,11 @@ struct ResolvedGameplayRegions
 // True when YG_GAMEPLAY_ONLY=1 (or YG_GAMEPLAY_REGIONS is set).
 bool GameplayOnlyEnabled();
 
+// For the session compatibility key: empty when gameplay-only snapshots are off, else the hash of
+// the region set file. Peers must agree on both: a rollback restores only the tracked bytes, and
+// the desync checksum is GameplayStateHash instead of all of RAM.
+std::string GameplayKeyPart();
+
 // True when Brawl/P+ is in scMelee with match heaps allocated and gameplay frame >= min_frame.
 bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame = 10);
 

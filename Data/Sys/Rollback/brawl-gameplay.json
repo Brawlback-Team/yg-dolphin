@@ -264,6 +264,11 @@
       "P+ per-port records above the heaps (input buffers, counters; stride 0x880, 4 ports)"
     ],
     [
+      "0x805A0678",
+      "0x8",
+      "OS alarm queue head and tail (SDK AlarmQueue, r13-0x3da8); without it re-runs diverge (sync test, P+ 1v1)"
+    ],
+    [
       "0x805A7400",
       "0x2000",
       "P+ scratch at the bottom of the boot stack (pad struct 0x805A9338)"
