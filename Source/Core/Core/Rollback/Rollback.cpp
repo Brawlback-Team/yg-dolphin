@@ -399,7 +399,7 @@ bool SnapshotRing::WouldSwitch(Core::System& system) const
 {
   if (!m_cow.value_or(false) || !GameplayOnlyEnabled())
     return false;
-  const bool want_gameplay = IsInMeleeGameplay(system, 30);
+  const bool want_gameplay = CanUseGameplayOnlySnapshots(system);
   return want_gameplay ? !m_gameplay_mode && !m_gameplay_unavailable : m_gameplay_mode;
 }
 
@@ -411,7 +411,7 @@ bool SnapshotRing::Save(Core::System& system, s64 frame, bool may_switch)
   // Transition cleanly into or out of gameplay-only CoW mode on scMelee boundaries.
   if (cow && may_switch && GameplayOnlyEnabled())
   {
-    const bool want_gameplay = IsInMeleeGameplay(system, 30);
+    const bool want_gameplay = CanUseGameplayOnlySnapshots(system);
     if (!want_gameplay)
       m_gameplay_unavailable = false;
     if (want_gameplay && !m_gameplay_mode && !m_gameplay_unavailable)

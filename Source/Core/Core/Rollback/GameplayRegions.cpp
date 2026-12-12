@@ -33,6 +33,13 @@ constexpr u32 MEM2_PHYS = 0x10000000u;
 namespace Addr
 {
 constexpr u32 SCENE_MANAGER_PTR = 0x805A0060u;
+// scMelee's stOperatorRuleMelee, and its isGameSet byte (nonzero once the match is decided).
+constexpr u32 SC_MELEE_RULE = 0x54u;
+constexpr u32 RULE_IS_GAME_SET = 0x74u;
+// gfFileIOManager (r13-0x442c), its queued-request list, and the list's array (u16 count at +2).
+constexpr u32 FILE_IO_MANAGER_PTR = 0x8059FFF4u;
+constexpr u32 FILE_IO_REQUESTS = 0x8u;
+constexpr u32 REQUEST_LIST_ARRAY = 0x18u;
 constexpr u32 HEAP_INFOS = 0x80494958u;
 constexpr u32 HEAP_INFO_COUNT = 0x48u;
 constexpr u32 OS_MODULE_LIST_HEAD = 0x800030C8u;
@@ -472,6 +479,30 @@ bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame)
       has_stage = true;
   }
   return has_fighter && has_stage;
+}
+
+bool CanUseGameplayOnlySnapshots(Core::System& system)
+{
+  if (!IsInMeleeGameplay(system, 30))
+    return false;
+  const GuestReader g(system.GetMemory());
+  // The match is over at game set (stOperatorRuleMelee isGameSet), well before the scene changes:
+  // the game starts freeing the match's objects a few frames before scMelee ends, and that
+  // untracked teardown must not run on a guess that a gameplay-only snapshot cannot undo.
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto rule = scene ? g.Ptr32(*scene + Addr::SC_MELEE_RULE) : std::nullopt;
+  const auto game_set = rule ? g.U32(*rule + Addr::RULE_IS_GAME_SET) : std::nullopt;
+  if (!game_set || (*game_set >> 24) != 0)
+    return false;
+  // The file thread (gfFileIOThread) loads into tracked heaps while its own state is untracked,
+  // so a gameplay-only load in the middle of a file request leaves the two out of step. Only use
+  // gameplay-only snapshots while no request is queued or in progress.
+  const auto file_io = g.Ptr32(Addr::FILE_IO_MANAGER_PTR);
+  const auto requests = file_io ? g.Ptr32(*file_io + Addr::FILE_IO_REQUESTS) : std::nullopt;
+  const auto array = requests ? g.Ptr32(*requests + Addr::REQUEST_LIST_ARRAY) : std::nullopt;
+  const auto count = array ? g.U32(*array) : std::nullopt;
+  return count && (*count & 0xFFFFu) == 0;
 }
 
 std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& system)
