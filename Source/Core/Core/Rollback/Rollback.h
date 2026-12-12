@@ -35,6 +35,8 @@ namespace Rollback
 {
 // True while a rollback snapshot is being saved or loaded (CPU thread; single core only).
 bool InSnapshotDoState();
+// True while a snapshot load must leave the NAND as it is (SnapshotRing::ReloadImage).
+bool SnapshotKeepsNand();
 
 // True while frames are re-run after a load: host rendering is skipped and their audio dropped.
 bool IsResimulating();
@@ -155,6 +157,10 @@ public:
   // renames that) loads an image from another machine as `frame`; the NAND must already match it.
   static bool Capture(Core::System& system, MachineImage* image, bool stop_journal);
   bool LoadMachineImage(Core::System& system, MachineImage image, s64 frame);
+  // Loads this machine's own earlier image (Capture) over the live state at a frame boundary,
+  // without taking a slot or using up the image, so a re-run can load it again. The NAND stays as
+  // it is (its journal is neither undone nor renumbered), and the ring's snapshots stay loadable.
+  static bool ReloadImage(Core::System& system, MachineImage& image);
 
 private:
   // `redisplay` shows the snapshot's frame again: true for keyframes, false for rollbacks.

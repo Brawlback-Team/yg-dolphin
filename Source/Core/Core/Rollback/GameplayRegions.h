@@ -45,6 +45,16 @@ std::string GameplayKeyPart();
 // True when Brawl/P+ is in scMelee with match heaps allocated and gameplay frame >= min_frame.
 bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame = 10);
 
+// True in scMelee once the match is decided (stOperatorRuleMelee isGameSet), or when that byte
+// cannot be read there.
+bool IsGameSet(Core::System& system);
+
+// True when Brawl/P+ is on character select (scSelctCharacter).
+bool IsOnCharacterSelect(Core::System& system);
+
+// True when Brawl/P+ is in the match scene (scMelee), whatever its frame counter reads.
+bool IsInMeleeScene(Core::System& system);
+
 // True when gameplay-only snapshots are safe: in match gameplay (frame >= 30), before game set,
 // and with no file request queued or in progress.
 bool CanUseGameplayOnlySnapshots(Core::System& system);

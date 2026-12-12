@@ -48,6 +48,7 @@
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/PowerPC/MMU.h"
 #include "Core/Rollback/Cow.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Loopback.h"
@@ -1645,6 +1646,16 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
                s_padrec);
     if (frame_here % 60 == 0)
       std::fflush(s_padrec);
+    // A plain recording (no session) reloads its CSS image where a session would, so loopbacks
+    // can be checked against it after a match.
+    if (!s_loopback && !RingPort::Active() && CssReload::Reloader::Wanted())
+    {
+      static CssReload::Reloader s_css_reload(system, 0);
+      std::array<u8, 4> pad_bits{};
+      for (std::size_t seat = 0; seat < pad_bits.size(); ++seat)
+        pad_bits[seat] = pads[seat][0];
+      s_css_reload.BeforeFrame(s_frame, pad_bits);
+    }
   }
 
   // Online: stats were logged at the exit frame. Stop a bit later so the other player reaches its

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "Common/CommonTypes.h"
 #include "Core/CoreTiming.h"
 #include "Core/Orca/Session/Session.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Rollback.h"
 #include "InputCommon/GCPadStatus.h"
 
@@ -49,7 +51,8 @@ public:
   void SetPads(int frame, const Orca::Net::Pads& pads) override;
   void SetResimulating(bool resimulating) override;
   std::optional<u64> SnapshotChecksum(int frame) override;
-  bool SnapshotDropped(int frame) const override { return m_ring.DroppedBySwitch(frame); }
+  // Also true for the frames the CSS reload leaves unchecked (CssReload.h).
+  bool SnapshotDropped(int frame) const override;
   std::vector<u16> BlockMap(int frame) const override;
   std::string HostCpu() const override;
   void ResetPacing() override;
@@ -73,12 +76,18 @@ public:
   // The port of the running session, or null.
   static RingPort* Active();
 
+  // True when frame `frame`'s RAM checksum is not compared: after a match until the CSS reload.
+  bool Unchecked(int frame) const;
+
 private:
   Core::System& m_system;
   // Holds the newest max_rollback + 2 saves. That is enough: the session stalls once it is
   // max_rollback frames past the confirmed one, so any frame it loads or checksums has at most
   // max_rollback newer saves. This also holds with sparse snapshots (Config::snapshot_every).
   SnapshotRing m_ring;
+  // Reloads each machine's own CSS image after a match (Brawl/P+ with gameplay-only snapshots);
+  // null when off.
+  std::unique_ptr<CssReload::Reloader> m_css_reload;
   // The block maps of the newest checksummed frames. The snapshot itself is gone by the time a
   // peer's checksum shows a desync, so each map is made with its checksum.
   std::map<int, std::vector<u16>> m_block_maps;

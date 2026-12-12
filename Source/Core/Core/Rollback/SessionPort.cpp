@@ -90,6 +90,9 @@ RingPort::RingPort(Core::System& system, int max_rollback, bool unthrottled)
 {
   // Until the session sets them, every port reads as connected with nothing pressed.
   m_pads.fill(Orca::Net::DecodePad(Orca::Net::Pad{}));
+  // A load goes back at most max_rollback frames (see m_ring); twice that leaves a margin.
+  if (CssReload::Reloader::Wanted())
+    m_css_reload = std::make_unique<CssReload::Reloader>(system, 2 * (max_rollback + 2));
   s_active = this;
   if (m_unthrottled)
     Core::SetIsThrottlerTempDisabled(true);
@@ -156,6 +159,8 @@ bool RingPort::Load(int frame)
   if (m_system.IsDualCoreMode() && !m_system.GetFifo().DualCoreNG())
     m_system.GetFifo().SyncGPU(Fifo::SyncGPUReason::Other, true);
   const bool loaded = m_ring.Load(m_system, frame);
+  if (loaded && m_css_reload)
+    m_css_reload->Rewound(frame);
   if (Diag::SnapTime())
   {
     Diag::AddPortLoad(
@@ -192,6 +197,25 @@ void RingPort::SetPads(int frame, const Orca::Net::Pads& pads)
       timing.SetThrottleReference(reference);
     }
   }
+  if (m_css_reload)
+  {
+    std::array<u8, 4> pad_bits{};
+    for (std::size_t seat = 0; seat < pad_bits.size() && seat < pads.size(); ++seat)
+      pad_bits[seat] = pads[seat][0];
+    // The reload sets the clock back to the image's: pace from now on.
+    if (m_css_reload->BeforeFrame(frame, pad_bits))
+      ResetPacing();
+  }
+}
+
+bool RingPort::SnapshotDropped(int frame) const
+{
+  return m_ring.DroppedBySwitch(frame) || Unchecked(frame);
+}
+
+bool RingPort::Unchecked(int frame) const
+{
+  return m_css_reload && m_css_reload->Unchecked(frame);
 }
 
 void RingPort::SetCatchingUp(bool catching_up)

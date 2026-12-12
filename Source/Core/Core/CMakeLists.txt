@@ -755,6 +755,8 @@ add_library(core
   PowerPC/SignatureDB/SignatureDB.h
   Rollback/Cow.cpp
   Rollback/Cow.h
+  Rollback/CssReload.cpp
+  Rollback/CssReload.h
   Rollback/Diag.cpp
   Rollback/Diag.h
   Rollback/GameplayRegions.cpp

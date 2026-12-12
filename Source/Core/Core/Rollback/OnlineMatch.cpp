@@ -393,7 +393,9 @@ void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimul
   on_frame(frame, resimulating, ports, read_own);
   // With gameplay-only snapshots a re-run restores only part of RAM, so the gameplay state is
   // hashed instead: a re-run frame then hashes the same as its first run.
-  if (frame % 60 == 0 && replay.first_frame >= 0)
+  // Between a match and its CSS reload (CssReload.h) peers differ and so would a playback.
+  const RingPort* port = RingPort::Active();
+  if (frame % 60 == 0 && replay.first_frame >= 0 && !(port && port->Unchecked(frame)))
     replay.checksums[frame] = ComparableRamChecksum(system);
 }
 

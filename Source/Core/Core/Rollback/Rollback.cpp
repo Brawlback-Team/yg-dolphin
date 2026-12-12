@@ -49,6 +49,7 @@
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/Rollback/Cow.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Harness.h"
@@ -67,6 +68,8 @@ namespace Rollback
 namespace
 {
 std::atomic<bool> s_in_snapshot{false};
+// True while SnapshotRing::ReloadImage loads its state: the NAND stays as it is.
+bool s_keeps_nand = false;
 std::atomic<bool> s_resimulating{false};
 // Whether the frame now running is rendered, for the overlay's frame meter. CPU thread only.
 bool s_frame_shown = true;
@@ -272,6 +275,11 @@ u64 ComparableRamChecksum(Core::System& system)
 bool InSnapshotDoState()
 {
   return s_in_snapshot.load(std::memory_order_relaxed);
+}
+
+bool SnapshotKeepsNand()
+{
+  return s_keeps_nand;
 }
 
 bool IsResimulating()
@@ -780,6 +788,45 @@ bool SnapshotRing::LoadMachineImage(Core::System& system, MachineImage image, s6
   return LoadSlot(system, frame, true);
 }
 
+bool SnapshotRing::ReloadImage(Core::System& system, MachineImage& image)
+{
+  auto& memory = system.GetMemory();
+  if (image.state.empty() || image.mem1.size() != memory.GetRamSize() ||
+      image.mem2.size() != (memory.GetEXRAM() ? memory.GetExRamSize() : 0) ||
+      image.l1_cache.size() != memory.GetL1CacheSize())
+  {
+    ERROR_LOG_FMT(CORE, "Rollback: the image to reload doesn't fit this machine");
+    return false;
+  }
+  // RAM first, as in LoadSlot. In copy-on-write mode these writes go to the newest snapshot's undo
+  // log like any other, so every snapshot in the ring still loads exactly.
+  auto& jit = system.GetJitInterface();
+  CodeKeepCheck code(jit, false);
+  std::vector<u32> changed_blocks;
+  RestoreRam(memory.GetRAM(), image.mem1, MEM1_VIRTUAL & PHYSICAL_MASK, &code, &changed_blocks);
+  if (memory.GetEXRAM())
+  {
+    RestoreRam(memory.GetEXRAM(), image.mem2, MEM2_VIRTUAL & PHYSICAL_MASK, &code,
+               &changed_blocks);
+  }
+  std::memcpy(memory.GetL1Cache(), image.l1_cache.data(), image.l1_cache.size());
+  for (const u32 physical : changed_blocks)
+    jit.InvalidateICache(physical | MEM1_VIRTUAL, static_cast<u32>(RESTORE_PAGE), true);
+  ForgetLearnedJitAddresses(system, changed_blocks);
+
+  bool ok;
+  {
+    SnapshotScope scope;
+    s_keeps_nand = true;
+    VideoCommon_SetStreamSnapshotSlot(nullptr);  // Capture writes a full state
+    ok = State::LoadFromBufferForRollback(system, std::span<u8>(image.state));
+    s_keeps_nand = false;
+  }
+  if (!ok)
+    ERROR_LOG_FMT(CORE, "Rollback: the image to reload did not load");
+  return ok;
+}
+
 std::optional<u64> SnapshotRing::RamChecksum(s64 frame, std::vector<u16>* blocks) const
 {
   const Slot* slot = Find(frame);
@@ -834,8 +881,12 @@ std::span<const u8> SnapshotRing::LastState() const
 
 std::optional<GCPadStatus> InputOverride(int port)
 {
-  if (const auto pad = RawInputOverride(port))
+  if (auto pad = RawInputOverride(port))
+  {
+    // A or START held through a CSS reload stays hidden until released (CssReload.h).
+    pad->button &= static_cast<u16>(~CssReload::MaskedButtons(port));
     return InputGate::GatePad(port, *pad);
+  }
   return std::nullopt;
 }
 

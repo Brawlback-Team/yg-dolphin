@@ -481,20 +481,38 @@ bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame)
   return has_fighter && has_stage;
 }
 
-bool CanUseGameplayOnlySnapshots(Core::System& system)
+bool IsGameSet(Core::System& system)
 {
-  if (!IsInMeleeGameplay(system, 30))
-    return false;
   const GuestReader g(system.GetMemory());
-  // The match is over at game set (stOperatorRuleMelee isGameSet), well before the scene changes:
-  // the game starts freeing the match's objects a few frames before scMelee ends, and that
-  // untracked teardown must not run on a guess that a gameplay-only snapshot cannot undo.
+  if (CurrentSceneName(g) != "scMelee")
+    return false;
   const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
   const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
   const auto rule = scene ? g.Ptr32(*scene + Addr::SC_MELEE_RULE) : std::nullopt;
   const auto game_set = rule ? g.U32(*rule + Addr::RULE_IS_GAME_SET) : std::nullopt;
-  if (!game_set || (*game_set >> 24) != 0)
+  return !game_set || (*game_set >> 24) != 0;
+}
+
+bool IsOnCharacterSelect(Core::System& system)
+{
+  return CurrentSceneName(GuestReader(system.GetMemory())) == "scSelctCharacter";
+}
+
+bool IsInMeleeScene(Core::System& system)
+{
+  return CurrentSceneName(GuestReader(system.GetMemory())) == "scMelee";
+}
+
+bool CanUseGameplayOnlySnapshots(Core::System& system)
+{
+  if (!IsInMeleeGameplay(system, 30))
     return false;
+  // The match is over at game set (stOperatorRuleMelee isGameSet), well before the scene changes:
+  // the game starts freeing the match's objects a few frames before scMelee ends, and that
+  // untracked teardown must not run on a guess that a gameplay-only snapshot cannot undo.
+  if (IsGameSet(system))
+    return false;
+  const GuestReader g(system.GetMemory());
   // The file thread (gfFileIOThread) loads into tracked heaps while its own state is untracked,
   // so a gameplay-only load in the middle of a file request leaves the two out of step. Only use
   // gameplay-only snapshots while no request is queued or in progress.
