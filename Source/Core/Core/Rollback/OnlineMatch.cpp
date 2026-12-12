@@ -2051,6 +2051,10 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
   bool capture_failed = false;
   const auto capture = ChooseJoinCapture(match.session.get(), match.doubles, next,
       std::max(match.replay.first_frame + 1, match.recovery_keyframe_from));
+  // Between a match end and its CSS reload the host's RAM is not what the joiner's catch-up makes
+  // (CssReload.h): wait for the reload.
+  const RingPort* const ring_port = RingPort::Active();
+  const bool css_reload_hold = ring_port && ring_port->HoldsJoins();
   if (match.keyframe_wanted && !match.job && match.store && header_ready)
   {
     if (fresh)
@@ -2060,7 +2064,7 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
     // steering, so the pick would be left half done.
     else if (next >= FirstKeyframeFrame() && next >= match.recovery_keyframe_from &&
              OriginReady(match) && next > match.replay.first_frame &&
-             !match.fresh && capture)
+             !match.fresh && capture && !css_reload_hold)
     {
       match.keyframe_wanted = false;
       StartKeyframe(system, match, capture->frame, capture->hash);

@@ -157,6 +157,37 @@ TEST(CssReload, LeavesTheResultsAndTheReloadUnchecked)
   EXPECT_EQ(run.unchecked, expected);
 }
 
+TEST(CssReload, HoldsDropInJoinsFromTheMatchEndToTheReload)
+{
+  Timeline run;
+  for (s64 n = 0; n < 20; ++n)
+  {
+    run.Frame(n, CSS, n == 10 ? Seat(0, CR::WIRE_START) : NONE);
+    EXPECT_FALSE(CR::HoldsJoins(run.tracker)) << n;
+  }
+  for (s64 n = 20; n < 100; ++n)
+  {
+    run.Frame(n, MATCH);
+    EXPECT_FALSE(CR::HoldsJoins(run.tracker)) << n;
+  }
+  s64 n = 100;
+  for (; n < 100 + CR::ARM_GUARD; ++n)
+  {
+    run.Frame(n, n < 105 ? GAME_SET : RESULTS);
+    EXPECT_TRUE(CR::HoldsJoins(run.tracker)) << n;
+  }
+  run.Frame(n++, RESULTS, Seat(0, CR::WIRE_A));
+  const s64 reload = n - 1 + CR::RELOAD_DELAY;
+  for (; n < reload; ++n)
+  {
+    run.Frame(n, RESULTS);
+    EXPECT_TRUE(CR::HoldsJoins(run.tracker)) << n;
+  }
+  // After the reload every peer is at its own image again, which a joiner's catch-up rebuilds.
+  EXPECT_TRUE(run.Frame(n, RESULTS).reload);
+  EXPECT_FALSE(CR::HoldsJoins(run.tracker));
+}
+
 TEST(CssReload, TakesNoImageAfterAMatchUntilTheReload)
 {
   Timeline run;

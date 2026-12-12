@@ -78,6 +78,8 @@ public:
 
   // True when frame `frame`'s RAM checksum is not compared: after a match until the CSS reload.
   bool Unchecked(int frame) const;
+  // True when a drop-in keyframe must wait: a match ended and its CSS reload hasn't run yet.
+  bool HoldsJoins() const { return m_css_reload && m_css_reload->HoldsJoins(); }
 
 private:
   Core::System& m_system;

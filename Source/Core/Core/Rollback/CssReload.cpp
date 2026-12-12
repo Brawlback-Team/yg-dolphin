@@ -107,6 +107,11 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
   return decision;
 }
 
+bool HoldsJoins(const Tracker& tracker)
+{
+  return tracker.phase == Phase::Armed || tracker.phase == Phase::Pressed;
+}
+
 namespace
 {
 // Orca's match block (set score, character order, steps) is the session's own record, not the

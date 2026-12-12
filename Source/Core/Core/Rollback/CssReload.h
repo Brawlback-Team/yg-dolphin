@@ -102,6 +102,11 @@ struct Decision
 // every machine and every re-run.
 Decision Step(Tracker& tracker, s64 n, const Facts& facts);
 
+// True from a match end to its reload. A drop-in keyframe taken then would fail: it carries the
+// host's full-RAM hash, and the joiner's catch-up runs the match without rollbacks, so its RAM
+// differs until the reload. Joins wait for the reload instead.
+bool HoldsJoins(const Tracker& tracker);
+
 // The GameCube buttons (PAD_BUTTON_*) the game must not see on `port` this frame: A or START held
 // through a reload until released (Tracker::masked). Applied by Rollback::InputOverride.
 u16 MaskedButtons(int port);
@@ -129,6 +134,8 @@ public:
   void Rewound(s64 n);
   // Frame n's desync checksum is not compared (the results screen and the reload).
   bool Unchecked(s64 n) const;
+  // HoldsJoins for the newest frame stepped.
+  bool HoldsJoins() const { return CssReload::HoldsJoins(m_tracker); }
 
 private:
   void Capture(s64 n);
