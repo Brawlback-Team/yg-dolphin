@@ -343,6 +343,28 @@ end
 80024024 38210020 38210020    # addi  r1, r1, 0x20 (guard)
 80024028 4E800020 481C4904    # blr -> b 0x801E892C (VIWaitForRetrace, a tail call)
 
+# Draw, then copy, then wait: the same groups as RSBE01.patches, which explains them. Project+
+# replaces renderNormal's scene draw (0x80017928) but not these words, nor the cave.
+806F45B0 7C63B82E 387E0058    # addi  r3, r30, 0x58 (the frame buffer)
+806F45B4 2C030000 4B92F531    # bl    0x80023AE4 (gfFrameBuffer::sync)
+806F45B8 41820010 80010014    # lwz   r0, 0x14(r1)  (renderNormal's epilogue from here on)
+806F45BC 8803005D 83E1000C    # lwz   r31, 0xC(r1)
+806F45C0 60000008 83C10008    # lwz   r30, 8(r1)
+806F45C4 9803005D 7C0803A6    # mtlr  r0
+806F45C8 3AD60001 38210010    # addi  r1, r1, 0x10
+806F45CC 3B5A005C 4E800020    # blr
+
+when 806F45D0 == 2C160007     # sora_scene is loaded (cmpwi r22, 7)
+80017910 481DB885 481DB885    # bl    GXInvalidateTexAll (guard)
+80017914 387E0058 60000000    # addi  r3, r30, 0x58 -> nop
+80017918 4800C1CD 60000000    # bl    gfFrameBuffer::sync -> nop
+8001791C 387E0114 387E0114    # addi  r3, r30, 0x114 (guard)
+
+800179B4 4801FB29 4801FB29    # bl    gfHomeMenu::render (guard)
+800179B8 80010014 486DCBF8    # lwz   r0, 0x14(r1) -> b 0x806F45B0 (the cave)
+800179BC 83E1000C 83E1000C    # lwz   r31, 0xC(r1) (guard)
+end
+
 # The rules menu's item default, as RSBE01.patches sets it for Brawl (which describes these four
 # words of Brawl's gmGlobalRecord menu data): Project+ keeps Brawl's record and its Item Switch page
 # reads and writes the same words. With no save in the session NAND every match had items at

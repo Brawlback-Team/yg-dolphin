@@ -540,3 +540,48 @@ TEST(OrcaGamePatches, TheBrawlOnlineButtonIsRetiredInCode)
     EXPECT_EQ(RetireGamePatchLines(patches), 0u);  // only the exact original line, once
   }
 }
+
+TEST(OrcaGamePatches, RenderReorderWaitsForItsCave)
+{
+  // renderNormal's branch to the cave (0x800179B8) and the nop of its sync call land only while
+  // sora_scene, which holds the cave, is loaded, and in the same boundary as the cave.
+  constexpr u32 SORA_WORD = 0x806F45D0;
+  for (const char* name : {"RSBE01.patches", "PPLUS321.patches"})
+  {
+    SCOPED_TRACE(name);
+    const auto patches = Shipped(name);
+    Memory m;
+    for (const GamePatch& p : patches)
+      m.Write32(p.address, p.original.value_or(0));
+    const auto boundary = [&] {
+      Write(PlanGamePatches(patches, m, false), m);
+      Write(PlanGamePatches(patches, m, true), m);
+    };
+    const auto reordered = [&] {
+      return m.Read32(0x80017914) == 0x60000000 && m.Read32(0x80017918) == 0x60000000 &&
+             m.Read32(0x800179B8) == 0x486DCBF8;
+    };
+    // Before sora_scene loads: other bytes at the cave and at its word.
+    for (u32 a = 0x806F45B0; a <= SORA_WORD; a += 4)
+      m.Write32(a, 0);
+    boundary();
+    EXPECT_EQ(m.Read32(0x80017918), 0x4800C1CDu);
+    EXPECT_EQ(m.Read32(0x800179B8), 0x80010014u);
+    // It loads: the cave lands and renderNormal switches over at the same boundary.
+    for (const GamePatch& p : patches)
+    {
+      if (p.address >= 0x806F45B0 && p.address < SORA_WORD)
+        m.Write32(p.address, *p.original);
+    }
+    m.Write32(SORA_WORD, 0x2C160007);
+    boundary();
+    EXPECT_EQ(m.Read32(0x806F45B4), 0x4B92F531u);  // bl gfFrameBuffer::sync
+    EXPECT_TRUE(reordered());
+    // Gone again: renderNormal gets its own words back.
+    m.Write32(SORA_WORD, 0);
+    boundary();
+    EXPECT_EQ(m.Read32(0x80017914), 0x387E0058u);
+    EXPECT_EQ(m.Read32(0x80017918), 0x4800C1CDu);
+    EXPECT_EQ(m.Read32(0x800179B8), 0x80010014u);
+  }
+}

@@ -446,6 +446,34 @@ end
 80024024 38210020 38210020    # addi  r1, r1, 0x20 (guard)
 80024028 4E800020 481C4904    # blr -> b 0x801E892C (VIWaitForRetrace, a tail call)
 
+# Draw, then copy, then wait. gfApplication::renderNormal (0x8001789C) calls gfFrameBuffer::sync
+# (GXDrawDone, the EFB-to-XFB copy, then the retrace wait above) before it draws the scene, so each
+# frame's copy holds the previous frame's picture. Here the call moves to the end of renderNormal,
+# after the draw: each frame copies its own picture and is shown one frame (about 15 ms) sooner.
+# Gameplay is the same; only when pictures are drawn and copied changes.
+# The new tail is in a cave in sora_scene (FreeSpace.h). sora_scene loads after the first frame
+# boundary, so renderNormal's two groups switch on only while it is loaded (0x806F45D0 is one of its
+# own words, next to the cave), and they are applied after the cave lands in the same boundary.
+806F45B0 7C63B82E 387E0058    # addi  r3, r30, 0x58 (the frame buffer)
+806F45B4 2C030000 4B92F531    # bl    0x80023AE4 (gfFrameBuffer::sync)
+806F45B8 41820010 80010014    # lwz   r0, 0x14(r1)  (renderNormal's epilogue from here on)
+806F45BC 8803005D 83E1000C    # lwz   r31, 0xC(r1)
+806F45C0 60000008 83C10008    # lwz   r30, 8(r1)
+806F45C4 9803005D 7C0803A6    # mtlr  r0
+806F45C8 3AD60001 38210010    # addi  r1, r1, 0x10
+806F45CC 3B5A005C 4E800020    # blr
+
+when 806F45D0 == 2C160007     # sora_scene is loaded (cmpwi r22, 7)
+80017910 481DB885 481DB885    # bl    GXInvalidateTexAll (guard)
+80017914 387E0058 60000000    # addi  r3, r30, 0x58 -> nop
+80017918 4800C1CD 60000000    # bl    gfFrameBuffer::sync -> nop
+8001791C 387E0114 387E0114    # addi  r3, r30, 0x114 (guard)
+
+800179B4 4801FB29 4801FB29    # bl    gfHomeMenu::render (guard)
+800179B8 80010014 486DCBF8    # lwz   r0, 0x14(r1) -> b 0x806F45B0 (the cave)
+800179BC 83E1000C 83E1000C    # lwz   r31, 0xC(r1) (guard)
+end
+
 # --- Everything unlocked --------------------------------------------------------------------------
 
 # The prize-unlock check (0x8004F978) reads any bit outside its 102-prize table as set for bits
