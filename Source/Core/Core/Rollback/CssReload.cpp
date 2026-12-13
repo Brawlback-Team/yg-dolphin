@@ -10,6 +10,7 @@
 #include "Common/Logging/Log.h"
 #include "Core/HW/Memmap.h"
 #include "Core/Orca/Games/Brawl/FreeSpace.h"
+#include "Core/Orca/Games/Brawl/MatchBlock.h"
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/Rollback/GameplayRegions.h"
@@ -25,16 +26,15 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
 
   // New presses this frame, on plugged seats only.
   bool new_start = false;
-  bool new_press = false;
   std::array<u8, 4> bits{};
+  std::array<u8, 4> fresh{};
   for (std::size_t seat = 0; seat < facts.pad_bits.size(); ++seat)
   {
     bits[seat] = (facts.pad_bits[seat] & WIRE_UNPLUGGED) != 0 ?
                      u8{0} :
-                     static_cast<u8>(facts.pad_bits[seat] & (WIRE_A | WIRE_START));
-    const u8 fresh = static_cast<u8>(bits[seat] & ~tracker.held[seat]);
-    new_start |= (fresh & WIRE_START) != 0;
-    new_press |= fresh != 0;
+                     static_cast<u8>(facts.pad_bits[seat] & (WIRE_A | WIRE_B | WIRE_START));
+    fresh[seat] = static_cast<u8>(bits[seat] & ~tracker.held[seat]);
+    new_start |= (fresh[seat] & WIRE_START) != 0;
     tracker.held[seat] = bits[seat];
     // A masked button stays masked until it is released.
     tracker.masked[seat] &= bits[seat];
@@ -63,9 +63,21 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
   case Phase::InMatch:
     if (facts.game_set)
     {
-      // The results screen follows: reload on the press that leaves it.
+      // The results screen follows: reload once every player has closed their panel.
       tracker.phase = Phase::Armed;
       tracker.arm_frame = n;
+      tracker.results_opening = 0;
+      tracker.results_page = {};
+      // Only the match's human players have a panel to close (a seat sitting the match out has
+      // none). Unreadable: every seat.
+      bool any = false;
+      for (std::size_t seat = 0; seat < bits.size(); ++seat)
+      {
+        tracker.results_closed[seat] = !facts.human_ports[seat];
+        any |= facts.human_ports[seat];
+      }
+      if (!any)
+        tracker.results_closed = {};
     }
     else if (!facts.in_melee_scene)
     {
@@ -79,12 +91,51 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
     }
     break;
   case Phase::Armed:
-    if (n >= tracker.arm_frame + ARM_GUARD && new_press)
+  {
+    if (n < tracker.arm_frame + ARM_GUARD)
+      break;
+    if (facts.in_match && !facts.game_set)
+    {
+      // The game left the results without the presses counted here, and the next match runs: never
+      // cut it off. Without a reload the checks resume, and find any peer that is out of step.
+      tracker.phase = Phase::InMatch;
+      break;
+    }
+    const bool opening = tracker.results_opening < RESULTS_OPENING_PRESSES;
+    if (opening)
+    {
+      for (const u8 pressed : fresh)
+      {
+        if ((pressed & (WIRE_A | WIRE_START)) != 0)
+        {
+          ++tracker.results_opening;
+          break;
+        }
+      }
+    }
+    // Each player's panel as Project+ pages it: A forward, B back (not past the first page; not in
+    // ranked, whose results screen keeps B from the game), START or the last page closes it.
+    bool all_closed = true;
+    for (std::size_t seat = 0; seat < bits.size(); ++seat)
+    {
+      u8& page = tracker.results_page[seat];
+      const u8 pressed = opening ? u8{0} : fresh[seat];
+      if ((pressed & WIRE_B) != 0 && facts.results_b_counts && page > 0)
+        --page;
+      if ((pressed & WIRE_A) != 0)
+        ++page;
+      if ((pressed & WIRE_START) != 0 || page >= RESULTS_A_PRESSES)
+        tracker.results_closed[seat] = true;
+      const bool plugged = (facts.pad_bits[seat] & WIRE_UNPLUGGED) == 0;
+      all_closed &= !plugged || tracker.results_closed[seat];
+    }
+    if (all_closed)
     {
       tracker.phase = Phase::Pressed;
       tracker.reload_frame = n + RELOAD_DELAY;
     }
     break;
+  }
   case Phase::Pressed:
     if (n >= tracker.reload_frame)
     {
@@ -97,7 +148,10 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
       // The image's CSS has never seen the press that led here: a button still held would read as
       // a new press there (an A picks the player's token back up). Hide it until released.
       if (decision.reload)
-        tracker.masked = bits;
+      {
+        for (std::size_t seat = 0; seat < bits.size(); ++seat)
+          tracker.masked[seat] = static_cast<u8>(bits[seat] & (WIRE_A | WIRE_START));
+      }
     }
     break;
   }
@@ -121,6 +175,16 @@ constexpr u32 MEM1_PHYSICAL_MASK = 0x01FFFFFFu;
 
 // MaskedButtons, set by the active Reloader at each frame start. CPU thread only.
 std::array<u16, 4> s_masked{};
+
+// A ranked queue room's match (the match block's header says so; friends rooms and solo play have
+// none).
+bool IsRankedMatch(const Memory::MemoryManager& memory)
+{
+  namespace B = Orca::UX::MatchBlock;
+  return memory.Read_U32(B::MAGIC) == B::MAGIC_VALUE &&
+         memory.Read_U8(B::VERSION) == B::VERSION_VALUE &&
+         memory.Read_U8(B::MODE) == static_cast<u8>(B::Mode::Ranked);
+}
 
 void SyncGpu(Core::System& system)
 {
@@ -168,6 +232,8 @@ bool Reloader::BeforeFrame(s64 n, const std::array<u8, 4>& pad_bits)
   facts.game_set = IsGameSet(m_system);
   facts.on_css = IsOnCharacterSelect(m_system);
   facts.in_melee_scene = IsInMeleeScene(m_system);
+  facts.results_b_counts = !IsRankedMatch(m_system.GetMemory());
+  facts.human_ports = HumanPortsInMatch(m_system);
   facts.has_image = !m_images.empty();
   facts.pad_bits = pad_bits;
   const Decision decision = Step(m_tracker, n, facts);

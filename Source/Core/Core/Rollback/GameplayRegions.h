@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,6 +55,9 @@ bool IsOnCharacterSelect(Core::System& system);
 
 // True when Brawl/P+ is in the match scene (scMelee), whatever its frame counter reads.
 bool IsInMeleeScene(Core::System& system);
+
+// Per port, a human player in the current match (Brawl/P+ match init data); all false if unreadable.
+std::array<bool, 4> HumanPortsInMatch(Core::System& system);
 
 // True when gameplay-only snapshots are safe: in match gameplay (frame >= 30), before game set,
 // and with no file request queued or in progress.

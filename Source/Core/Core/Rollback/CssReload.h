@@ -8,8 +8,10 @@
 // apart and the results screen and the CSS no longer match. Instead of syncing state between
 // peers, each machine keeps an image of itself taken on the CSS before the match (at a START
 // press, while the peers are known to be in step) and loads it again after the match, at a frame
-// set by confirmed inputs: the first new A or START press at least ARM_GUARD frames after the match
-// ended, plus RELOAD_DELAY. The results screen in between runs unchecked. Nothing crosses the wire,
+// set by confirmed inputs: RELOAD_DELAY frames after every plugged player has closed their results
+// panel as Project+ lets them (START, or paging past the last page with A, back with B, once two
+// presses have brought the panels up), counting presses from
+// ARM_GUARD frames after the match ended. The results screen in between runs unchecked. Nothing crosses the wire,
 // and replays and joiners re-derive the same reloads from the same inputs.
 //
 // Step below is the pure decision. Reloader runs it on a machine: RingPort (SessionPort.cpp) calls
@@ -34,9 +36,16 @@ class System;
 
 namespace Rollback::CssReload
 {
-// Frames after the match ends before a press may trigger the reload: the results screen appears
-// about 140 frames after game set, and a press before that would otherwise cut the match end short.
+// Frames after the match ends before presses count: the results screen appears about 140 frames
+// after game set and Project+ takes its first press about 41 frames later.
 constexpr s64 ARM_GUARD = 180;
+// Presses of A or START, from any player, that bring up Project+'s results panels; they page and
+// close nothing.
+constexpr u8 RESULTS_OPENING_PRESSES = 2;
+// Presses of A that then page a player's results panel closed (B pages back, not past the first
+// page); START closes it at once. The screen goes on once every player has closed theirs, 35 frames
+// after the last. Counted from inputs, since the screen itself can be a frame apart between peers.
+constexpr u8 RESULTS_A_PRESSES = 3;
 // Frames from the press to the reload. More than the deepest rollback (the session stalls once it
 // is max_rollback frames ahead of the confirmed frame), so the reload almost never runs on a
 // guessed press; when it does, the rollback that corrects the guess undoes it.
@@ -48,8 +57,9 @@ constexpr s64 UNCHECKED_AFTER = 5;
 // how many images a rollback may still need (Reloader keeps every one it could go back to).
 constexpr s64 CAPTURE_GAP = 10;
 
-// The wire bits of a pad's first byte (PadCodec.h): A, START, and an unplugged port.
+// The wire bits of a pad's first byte (PadCodec.h): A, B, START, and an unplugged port.
 constexpr u8 WIRE_A = 0x01;
+constexpr u8 WIRE_B = 0x02;
 constexpr u8 WIRE_START = 0x10;
 constexpr u8 WIRE_UNPLUGGED = 0x80;
 
@@ -61,7 +71,11 @@ struct Facts
   bool on_css = false;    // scene scSelctCharacter
   bool in_melee_scene = false;  // scene scMelee, whatever its frame counter reads
   bool has_image = false;  // an image to reload is held
-  // Per seat, the first byte of the wire pad (WIRE_A | WIRE_START bits, WIRE_UNPLUGGED).
+  // B pages back on the results screen: not in a ranked match, whose input gate keeps B from it.
+  bool results_b_counts = true;
+  // Per port, a human player in the match (its init data), read for the results screen.
+  std::array<bool, 4> human_ports{};
+  // Per seat, the first byte of the wire pad (WIRE_A | WIRE_B | WIRE_START bits, WIRE_UNPLUGGED).
   std::array<u8, 4> pad_bits{};
 };
 
@@ -69,8 +83,8 @@ enum class Phase : u8
 {
   Idle,     // not in a match, or the match's reload is done
   InMatch,  // a match is running
-  Armed,    // the match ended: waiting for a press
-  Pressed,  // a press came: reloading at reload_frame
+  Armed,    // the match ended: waiting for every player to close their results panel
+  Pressed,  // all closed: reloading at reload_frame
 };
 
 struct Tracker
@@ -84,8 +98,14 @@ struct Tracker
   // Checks stay off before this frame (reload_frame + UNCHECKED_AFTER).
   s64 checked_from = -1;
   s64 last_capture = -1;
-  // A and START held per seat in the previous frame, for new presses.
+  // A, B and START held per seat in the previous frame, for new presses.
   std::array<u8, 4> held{};
+  // On the results screen (Armed): the opening presses so far.
+  u8 results_opening = 0;
+  // Per seat there: the page its panel is on, and whether it is closed (or
+  // has no panel).
+  std::array<u8, 4> results_page{};
+  std::array<bool, 4> results_closed{};
   // A and START hidden from the game per seat (wire bits): held at the reload and not released
   // since.
   std::array<u8, 4> masked{};

@@ -503,6 +503,25 @@ bool IsInMeleeScene(Core::System& system)
   return CurrentSceneName(GuestReader(system.GetMemory())) == "scMelee";
 }
 
+std::array<bool, 4> HumanPortsInMatch(Core::System& system)
+{
+  // gmGlobalModeMelee's player init data: 4 x 0x5C from +0x98, +0x01 type (0 human, 1 CPU, 3 none).
+  constexpr u32 MELEE_PLAYERS = 0x98u;
+  constexpr u32 MELEE_PLAYER_SIZE = 0x5Cu;
+  std::array<bool, 4> out{};
+  const GuestReader g(system.GetMemory());
+  const auto global = g.Ptr32(Addr::GAME_GLOBAL_PTR);
+  const auto melee = global ? g.Ptr32(*global + Addr::GG_MODE_MELEE) : std::nullopt;
+  if (!melee)
+    return out;
+  for (u32 port = 0; port < out.size(); ++port)
+  {
+    const u8* type = g.Ptr(*melee + MELEE_PLAYERS + port * MELEE_PLAYER_SIZE + 1, 1);
+    out[port] = type && *type == 0;
+  }
+  return out;
+}
+
 bool CanUseGameplayOnlySnapshots(Core::System& system)
 {
   if (!IsInMeleeGameplay(system, 30))
