@@ -154,6 +154,8 @@ struct CachedInterpreter::HLEFunctionOperands
   Core::System& system;
   u32 current_pc;
   u32 hook_index;
+  // The block's cycles before the hook, settled if the hook sends the CPU elsewhere.
+  u32 downcount;
 };
 
 struct CachedInterpreter::WriteBrokenBlockNPCOperands

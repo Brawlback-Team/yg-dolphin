@@ -8,8 +8,40 @@
     "data/bss sections from the OS module list (0x800030C8). 'add' lists static [addr, size, label]",
     "ranges; 'remove' and 'exclude' punch holes for non-gameplay or callback-owned state.",
     "'require_words' lists [addr, word, label] code words that must be in RAM, or the match keeps",
-    "whole-machine snapshots: the set relies on the pad patch at the end of PPLUS321.patches."
+    "whole-machine snapshots: the set relies on the pad patch at the end of PPLUS321.patches.",
+    "'file_load_hold' (Rollback/FileLoadHold.h): Brawl NTSC's gfFileIOManager pointer, the byte and",
+    "bit that let gfFileIOThread take a request, the request pool (128 x 0xA4 at manager +0x10),",
+    "a request's ready word, done flag and path, and VIWaitForRetrace; 'wake': the OS alarm queue,",
+    "gfFileIOThread's sleep alarm and thread, OSAlarm fields, and the OS system-time bias."
   ],
+  "file_load_hold": {
+    "manager": "0x8059FFF4",
+    "thread_flags": "0x98",
+    "thread_may_run": "0x20",
+    "pool": "0x10",
+    "pool_in_use": "0x4",
+    "pool_in_use_words": "0x4",
+    "pool_requests": "0x8",
+    "slots": 128,
+    "request_size": "0xA4",
+    "request_ready": "0x18",
+    "request_done": "0x17",
+    "request_done_bit": "0x20",
+    "request_path": "0x24",
+    "path_max": "0x7F",
+    "wait_for_retrace": "0x801E892C",
+    "wake": {
+      "queue_head": "0x805A0678",
+      "queue_tail": "0x805A067C",
+      "alarm": "0x805BF420",
+      "thread": "0x805BF4E8",
+      "alarm_tag": "0x4",
+      "alarm_fire": "0x8",
+      "alarm_prev": "0x10",
+      "alarm_next": "0x14",
+      "system_time_bias": "0x800030D8"
+    }
+  },
   "require_words": [
     ["0x80028B20", "0x4811E060", "gfPadSystem _alarmCallback: b 0x80146B80 (pads read on the main thread)"],
     ["0x800171CC", "0x48011959", "mainLoopSub: bl 0x80028B24 (the main-thread pad read)"]

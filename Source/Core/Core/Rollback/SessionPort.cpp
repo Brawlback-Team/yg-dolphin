@@ -18,6 +18,7 @@
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/Session/Replay.h"
 #include "Core/Rollback/Diag.h"
+#include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/System.h"
 #include "VideoCommon/Fifo.h"
@@ -332,6 +333,9 @@ Orca::Net::Step StepSession(Orca::Net::Session& session, Orca::Net::Game& game, 
                             const std::function<bool(std::chrono::steady_clock::time_point)>&
                                 room_recovering)
 {
+  // A file load that held the game too long: its frame is not reported, the session ends here.
+  if (auto error = FileLoadHold::TakeFailure())
+    session.EndForLocal(std::move(*error));
   if (EarlyRollbacksOn() && RingPort::Active() == &game)
   {
     auto& system = Core::System::GetInstance();

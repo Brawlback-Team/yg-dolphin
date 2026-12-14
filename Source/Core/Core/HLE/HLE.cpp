@@ -334,6 +334,8 @@ u32 UnpatchRange(Core::System& system, u32 start_addr, u32 end_addr)
   return count;
 }
 
+u8 g_leave_block_after_hook = 0;
+
 bool NeedsExactTime(u32 hook_index)
 {
   return hook_index < os_patches.size() &&
