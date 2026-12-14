@@ -169,9 +169,17 @@ s32 CachedInterpreter::InterpretAndCheckExceptions(
 s32 CachedInterpreter::HLEFunction(PowerPC::PowerPCState& ppc_state,
                                    const HLEFunctionOperands& operands)
 {
-  const auto& [system, current_pc, hook_index] = operands;
+  const auto& [system, current_pc, hook_index, downcount] = operands;
   ppc_state.pc = current_pc;
   HLE::Execute(Core::CPUThreadGuard{system}, current_pc, hook_index);
+  // The rollback frame boundary sent the CPU elsewhere: leave the block for npc.
+  if (HLE::g_leave_block_after_hook && HLE::NeedsExactTime(hook_index))
+  {
+    HLE::g_leave_block_after_hook = 0;
+    ppc_state.pc = ppc_state.npc;
+    ppc_state.downcount -= downcount;
+    return 0;
+  }
   return sizeof(AnyCallback) + sizeof(operands);
 }
 
@@ -228,7 +236,7 @@ bool CachedInterpreter::HandleFunctionHooking(u32 address)
   if (!result)
     return false;
 
-  Write(HLEFunction, {m_system, address, result.hook_index});
+  Write(HLEFunction, {m_system, address, result.hook_index, js.downcountAmount});
 
   if (result.type != HLE::HookType::Replace)
     return false;

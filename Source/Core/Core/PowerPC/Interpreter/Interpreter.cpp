@@ -111,6 +111,8 @@ bool Interpreter::HandleFunctionHooking(u32 address)
     return false;
 
   HLEFunction(*this, result.hook_index);
+  // A Start hook that moved pc is followed anyway: the instruction is read from pc after the hook.
+  HLE::g_leave_block_after_hook = 0;
 
   return result.type != HLE::HookType::Start;
 }

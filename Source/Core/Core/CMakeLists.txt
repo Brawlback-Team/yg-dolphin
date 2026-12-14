@@ -759,6 +759,8 @@ add_library(core
   Rollback/CssReload.h
   Rollback/Diag.cpp
   Rollback/Diag.h
+  Rollback/FileLoadHold.cpp
+  Rollback/FileLoadHold.h
   Rollback/GameplayRegions.cpp
   Rollback/GameplayRegions.h
   Rollback/Harness.cpp
