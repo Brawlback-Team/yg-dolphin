@@ -1154,12 +1154,12 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   // copy slots while leaving nw4r::ef updates intact. Only while the desync check compares match
   // state instead of all RAM (UsesGameplayChecksum): skipped EFB copies leave texture bytes in RAM
   // that differ from a peer that did not re-run, which a RAM checksum would report as a desync.
-  if (const int skip_mode = GuestRenderSkip::Mode(); skip_mode > 0)
+  // And only with gameplay-only snapshots live (GuestRenderSkip::Wanted).
+  if (const int skip_mode = GuestRenderSkip::Mode(); skip_mode > 0 &&
+      GuestRenderSkip::Wanted(skip_mode, IsResimulating(), IsResimIntermediate(),
+                              UsesGameplayChecksum(guard.GetSystem()), Cow::HasTrackedRegions()))
   {
-    const bool should_skip =
-        (skip_mode >= 2 && IsResimulating()) || (skip_mode == 1 && IsResimIntermediate());
-    if (should_skip && UsesGameplayChecksum(guard.GetSystem()))
-      GuestRenderSkip::Suppress(guard.GetSystem());
+    GuestRenderSkip::Suppress(guard.GetSystem());
   }
   s_frame_shown = !IsResimulating();
   // The app's activity lines read this machine's controllers before a frame that runs for the

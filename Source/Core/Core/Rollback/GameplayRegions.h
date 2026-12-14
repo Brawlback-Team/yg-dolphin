@@ -100,6 +100,11 @@ void FlushGameplayTrace();
 namespace GuestRenderSkip
 {
 int Mode();
+// Whether the frame about to run skips its draws: a re-run pass `mode` covers, while the desync
+// check compares match state (gameplay_checksum) and loads restore only gameplay state
+// (gameplay_snapshots).
+bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checksum,
+            bool gameplay_snapshots);
 void Suppress(Core::System& system);
 void Restore(Core::System& system);
 u64 SkippedPasses();
