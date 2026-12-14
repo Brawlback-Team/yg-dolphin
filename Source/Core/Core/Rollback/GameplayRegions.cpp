@@ -770,6 +770,13 @@ int Mode()
   return mode;
 }
 
+bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checksum,
+            bool gameplay_snapshots)
+{
+  const bool pass = (mode >= 2 && resimulating) || (mode == 1 && intermediate);
+  return pass && gameplay_checksum && gameplay_snapshots;
+}
+
 void Restore(Core::System& system)
 {
   if (s_count == 0)
