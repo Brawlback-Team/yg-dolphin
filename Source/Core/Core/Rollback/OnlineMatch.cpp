@@ -61,6 +61,7 @@
 #include "Core/Orca/UX/SetEnd.h"
 #include "Core/Orca/UX/UX.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Harness.h"
 #include "Core/Rollback/ReplayStream.h"
 #include "Core/Rollback/Rollback.h"
@@ -383,7 +384,7 @@ struct Match
 // Desyncs this process has seen across all matches (the stats line's "ds").
 int s_desyncs = 0;
 
-// Runs the trusted frame hook and retains full-RAM hashes for unlabeled histories.
+// Runs the trusted frame hook and keeps the checksums a playback compares (ReplayStream.cpp).
 void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimulating,
                      const std::vector<Orca::Events::PortInfo>& ports, bool read_own,
                      const FrameHook& on_frame, bool restored = false)
@@ -392,12 +393,16 @@ void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimul
   if (restored)
     replay.checksums.erase(replay.checksums.lower_bound(frame), replay.checksums.end());
   on_frame(frame, resimulating, ports, read_own);
-  // With gameplay-only snapshots a re-run restores only part of RAM, so the gameplay state is
-  // hashed instead: a re-run frame then hashes the same as its first run.
+  if (frame % 60 != 0 || replay.first_frame < 0)
+    return;
+  // Only the gameplay state of a match: a playback shows seat labels for names, so the rest of RAM
+  // differs there, and a re-run with gameplay-only snapshots restores only part of it.
   // Between a match and its CSS reload (CssReload.h) peers differ and so would a playback.
   const RingPort* port = RingPort::Active();
-  if (frame % 60 == 0 && replay.first_frame >= 0 && !(port && port->Unchecked(frame)))
-    replay.checksums[frame] = ComparableRamChecksum(system);
+  if (IsInMeleeGameplay(system, 30) && !(port && port->Unchecked(frame)))
+    replay.checksums[frame] = GameplayStateHash(system);
+  else
+    replay.checksums.erase(frame);  // a re-run can leave the match its first run was in
 }
 
 // The local pad the last boundary read, for set over's B and Start.
