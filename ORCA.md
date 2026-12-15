@@ -1300,7 +1300,8 @@ rollbacks had 0-1 underflows; at 40 ms 5-32, at 32 ms 174. Sound trails the pict
 - **SI relatch.** The game reads its pads from the SI input buffers, which the SI's last poll filled
   just before the frame hook, so every frame played the previous hook's pads: "delay 2" acted like 3.
   At the end of the frame hook, `SerialInterfaceManager::RelatchInputs` writes each channel's input
-  buffer from the pads just set, leaving the status register alone. It is deterministic: a pure
+  buffer from the pads just set and sets its RDST bit, without which the game keeps the pads it read
+  last (after a rollback the last poll's bit may already be used up). It is deterministic: a pure
   function of the session's pads, applied after the boundary's snapshot was saved or loaded, so every
   load relatches.
 - **V-sync move** (Project+'s "Move v-sync call for Brawl/PM" by hannesmann, Dan Salvato and
