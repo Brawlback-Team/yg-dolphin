@@ -22,6 +22,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/Swap.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Rollback/Cow.h"
 #include "Core/Rollback/CssReload.h"
 #include "Core/System.h"
 
@@ -741,23 +742,23 @@ Cleared s_cleared[2 * LAYERS + 1]{};
 int s_count = 0;
 u64 s_passes = 0;
 
-u8* WritablePtr(Memory::MemoryManager& mem, u32 addr)
+u8* RamPtr(Memory::MemoryManager& mem, u32 addr)
 {
   if (!IsMemAddr(addr, 1))
     return nullptr;
-  if (addr >= MEM2_START)
-  {
-    u8* base = mem.GetRollbackAlias(true);
-    if (!base)
-      base = mem.GetEXRAM();
-    const u32 off = addr - MEM2_START;
-    return (base && off < mem.GetExRamSize()) ? base + off : nullptr;
-  }
-  u8* base = mem.GetRollbackAlias(false);
-  if (!base)
-    base = mem.GetRAM();
-  const u32 off = addr - MEM1_START;
-  return (base && off < mem.GetRamSize()) ? base + off : nullptr;
+  const bool mem2 = addr >= MEM2_START;
+  u8* const base = mem2 ? mem.GetEXRAM() : mem.GetRAM();
+  const u32 off = addr - (mem2 ? MEM2_START : MEM1_START);
+  return (base && off < (mem2 ? mem.GetExRamSize() : mem.GetRamSize())) ? base + off : nullptr;
+}
+
+// The newest snapshot's undo log must save the page before this write. Written through
+// GetRollbackAlias, which the log does not see, the game's next write to the page would save the
+// cleared bits as the snapshot's own, and a rollback to it would turn the layers off for good.
+void Write(u8* p, u8 value)
+{
+  Cow::PrepareHostWrite(p, 1);
+  *p = value;
 }
 }  // namespace
 
@@ -785,8 +786,8 @@ void Restore(Core::System& system)
   for (int n = 0; n < s_count; ++n)
   {
     const Cleared& c = s_cleared[n];
-    if (u8* p = WritablePtr(mem, c.addr); p && *p == c.written)
-      *p = c.before;
+    if (u8* p = RamPtr(mem, c.addr); p && *p == c.written)
+      Write(p, c.before);
   }
   s_count = 0;
 }
@@ -806,26 +807,26 @@ void Suppress(Core::System& system)
     return;
 
   const auto clear_bit = [&](u32 addr, u8 bit) {
-    u8* p = WritablePtr(mem, addr);
+    u8* p = RamPtr(mem, addr);
     if (!p || !(*p & bit))
       return;
     const u8 before = *p;
     const u8 after = static_cast<u8>(before & ~bit);
     s_cleared[s_count++] = {addr, before, after};
-    *p = after;
+    Write(p, after);
   };
 
   for (int k = 0; k < LAYERS; ++k)
   {
     clear_bit(root + LAYER_FLAGS + LAYER_STRIDE * k, LAYER_DRAW);
     const u32 copy = root + LAYER_COPY + 2 * k;
-    const u8* on_p = WritablePtr(mem, copy);
-    u8* slot_p = WritablePtr(mem, copy + 1);
+    const u8* on_p = RamPtr(mem, copy);
+    u8* slot_p = RamPtr(mem, copy + 1);
     if (on_p && slot_p && *on_p != 0 && static_cast<s8>(*slot_p) >= 0)
     {
       const u8 before = *slot_p;
       s_cleared[s_count++] = {copy + 1, before, NO_COPY};
-      *slot_p = NO_COPY;
+      Write(slot_p, NO_COPY);
     }
   }
   clear_bit(root + ROOT_SHADOW, SHADOW_ON);
