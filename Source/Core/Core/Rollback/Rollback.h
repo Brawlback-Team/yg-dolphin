@@ -41,6 +41,9 @@ bool SnapshotKeepsNand();
 // True while frames are re-run after a load: host rendering is skipped and their audio dropped.
 bool IsResimulating();
 void SetResimulating(bool resimulating);
+// True while frames are re-run after a gameplay-only load. That load leaves the sound hardware where
+// it is, so its sound so far has been played once and it must not move on with the re-run.
+bool HoldsSound();
 
 // Holds InSnapshotDoState() true for its lifetime.
 class SnapshotScope
