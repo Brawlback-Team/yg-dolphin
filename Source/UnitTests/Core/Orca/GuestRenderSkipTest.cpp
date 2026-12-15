@@ -5,9 +5,52 @@
 
 #include <gtest/gtest.h>
 
+#include "Common/ScopeGuard.h"
+#include "Core/HW/Memmap.h"
+#include "Core/MemTools.h"
+#include "Core/Rollback/Cow.h"
 #include "Core/Rollback/GameplayRegions.h"
+#include "Core/System.h"
 
 using Rollback::GuestRenderSkip::Wanted;
+
+TEST(GuestRenderSkip, ASnapshotNeverHoldsTheClearedDrawBits)
+{
+  if (!EMM::IsExceptionHandlerSupported())
+    GTEST_SKIP() << "no fault handler on this platform";
+  auto& system = Core::System::GetInstance();
+  auto& memory = system.GetMemory();
+  const bool old_wii = system.IsWii();
+  system.SetIsWii(false);
+  memory.Init();
+  EMM::InstallExceptionHandler();
+  Common::ScopeGuard clean_up([&] {
+    Rollback::Cow::StopTracking();
+    EMM::UninstallExceptionHandler();
+    memory.Shutdown();
+    system.SetIsWii(old_wii);
+  });
+
+  // g_gfSceneRoot, its first layer's draw flag, and a byte on the same page that the game writes.
+  constexpr u32 root = 0x00400000;
+  constexpr u32 draw_flag = root + 0x399;
+  constexpr u32 game_byte = root + 0x10;
+  memory.Write_U32(0x80000000 | root, 0x0059FF80);
+  memory.Write_U8(0x80, draw_flag);
+  ASSERT_TRUE(Rollback::Cow::ArmForSystem(system, &memory));
+
+  const u64 snapshot = Rollback::Cow::Snapshot();
+  Rollback::GuestRenderSkip::Suppress(system);
+  EXPECT_EQ(memory.Read_U8(draw_flag), 0);
+  memory.Write_U8(1, game_byte);
+  Rollback::GuestRenderSkip::Restore(system);
+  EXPECT_EQ(memory.Read_U8(draw_flag), 0x80);
+
+  // A rollback to the start of the skipped frame, when the layer was on.
+  ASSERT_TRUE(Rollback::Cow::Restore(snapshot, [](u32, u32, const u8*, const u8*) {}));
+  EXPECT_EQ(memory.Read_U8(game_byte), 0);
+  EXPECT_EQ(memory.Read_U8(draw_flag), 0x80);
+}
 
 TEST(GuestRenderSkip, SkipsOnlyThePassesItsModeCovers)
 {
