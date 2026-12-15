@@ -174,6 +174,21 @@ TEST(FileLoadHold, ParksInAMatchAndLetsRunAfter)
   EXPECT_EQ(m.Step(false, true, false), Action::None);
 }
 
+TEST(FileLoadHold, RunsAgainWhenALoadBringsBackTheParkedThread)
+{
+  Machine m(600);
+  EXPECT_EQ(m.Step(true, false, false), Action::Park);
+  // Game set: the thread runs again. Then a rollback at the same boundary loads the frame before,
+  // whose RAM still has the thread parked; the re-run's game set must let it run again.
+  EXPECT_EQ(m.Step(false, false, false), Action::Run);
+  m.Loaded(true);
+  EXPECT_EQ(m.Step(false, false, false), Action::Run);
+  EXPECT_EQ(m.Step(false, false, false), Action::None);
+  // A load whose RAM has the thread free changes nothing.
+  m.Loaded(false);
+  EXPECT_EQ(m.Step(false, false, false), Action::None);
+}
+
 TEST(FileLoadHold, HoldsUntilEveryRequestIsDone)
 {
   Machine m(600);

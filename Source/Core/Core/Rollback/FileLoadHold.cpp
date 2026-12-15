@@ -15,6 +15,7 @@
 #include "Core/Core.h"
 #include "Core/CoreTiming.h"
 #include "Core/HLE/HLE.h"
+#include "Core/HW/Memmap.h"
 #include "Core/HW/SystemTimers.h"
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/MMU.h"
@@ -309,6 +310,12 @@ Action Machine::Step(bool active, bool pending, bool back_from_wait)
   return Action::StartHold;
 }
 
+void Machine::Loaded(bool parked_in_ram)
+{
+  if (parked_in_ram)
+    m_parked = true;
+}
+
 bool Enabled()
 {
   static const bool switched_on = [] {
@@ -436,6 +443,21 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
     return false;
   }
   return false;
+}
+
+void OnLoaded(Core::System& system)
+{
+  if (!Enabled() || !IsMatchLive(system) || !GameplaySetApplies(system))
+    return;
+  // In a live match the hold parks the thread at every boundary, so a clear run bit here is its own.
+  const Layout layout = *FileLoadHoldLayout();
+  auto& memory = system.GetMemory();
+  const u32 manager = memory.Read_U32(layout.manager);
+  if (manager)
+  {
+    const u8 flags = memory.Read_U8(manager + layout.thread_flags);
+    TheState().machine.Loaded(!(flags & layout.thread_may_run));
+  }
 }
 
 bool Holding()

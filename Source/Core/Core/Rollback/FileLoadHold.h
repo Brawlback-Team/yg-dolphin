@@ -126,6 +126,9 @@ public:
   // `active`: S applies at this boundary (a live match with gameplay-only snapshots). `pending`: a
   // request is not finished. `back_from_wait`: this hook call is a held wait returning.
   Action Step(bool active, bool pending, bool back_from_wait);
+  // A snapshot was loaded. `parked_in_ram`: its RAM has the thread parked by this machine (a live
+  // match, the run bit clear). This record is not in the snapshot, so RAM's word wins.
+  void Loaded(bool parked_in_ram);
   bool Holding() const { return m_holding; }
   int Waits() const { return m_waits; }
 
@@ -149,6 +152,9 @@ bool Enabled();
 // Call first at the frame hook, once the game's frame loop is running. True while the game is
 // held: the hook then returns at once, since this call is not a new frame.
 bool OnBoundary(const Core::CPUThreadGuard& guard);
+
+// Call after a snapshot load: the machine's record of a parked thread is not in the snapshot.
+void OnLoaded(Core::System& system);
 
 // True while a hold runs. The speed limit is off then (CoreTiming), so a hold costs only the time
 // it takes to emulate.

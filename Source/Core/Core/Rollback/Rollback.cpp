@@ -735,6 +735,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
       Forget(&other);
   }
   m_next = (static_cast<std::size_t>(slot - m_slots.data()) + 1) % m_slots.size();
+  FileLoadHold::OnLoaded(system);
   if (Diag::SnapTime())
   {
     Diag::AddRingLoad(
