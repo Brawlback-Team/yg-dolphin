@@ -53,7 +53,8 @@
     "FighterKirbyResource1",
     "FighterKirbyResource2",
     "FighterKirbyResource3",
-    "CommonResource"
+    "CommonResource",
+    "Network"
   ],
   "rel_data": true,
   "sound_heaps": true,
@@ -378,6 +379,11 @@
       "0x805BC0C0",
       "0x3C8",
       "gfModuleManager (System FW): 16 module entries {gfModule*, file handles, count, flags, name}"
+    ],
+    [
+      "0x804954D8",
+      "0x108",
+      "gfHomeMenu and its allocator (*0x805A0090): file request, load state and Network heap buffers; reloaded at each unpause"
     ]
   ],
   "remove": [
