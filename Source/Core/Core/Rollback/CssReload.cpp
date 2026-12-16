@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string_view>
+#include <tuple>
 
 #include "Common/Logging/Log.h"
 #include "Core/HW/Memmap.h"
@@ -209,6 +210,26 @@ u16 MaskedButtons(int port)
   return port >= 0 && port < static_cast<int>(s_masked.size()) ? s_masked[port] : u16{0};
 }
 
+Saved Reloader::Save() const
+{
+  Saved saved;
+  saved.tracker = m_tracker;
+  if (!m_images.empty())
+    std::tie(saved.image_frame, saved.image) = m_images.back();
+  return saved;
+}
+
+void Reloader::Load(const Saved& saved)
+{
+  m_tracker = saved.tracker;
+  m_last = -1;
+  m_before.clear();
+  m_unchecked.clear();
+  m_images.clear();
+  if (saved.image)
+    m_images.emplace_back(saved.image_frame, saved.image);
+}
+
 bool Reloader::Wanted()
 {
   if (Orca::GetEnv("YG_CSS_RELOAD") == "0" || !GameplayOnlyEnabled())
@@ -285,8 +306,8 @@ bool Reloader::Unchecked(s64 n) const
 void Reloader::Capture(s64 n)
 {
   SyncGpu(m_system);
-  MachineImage image;
-  if (!SnapshotRing::Capture(m_system, &image, false))
+  auto image = std::make_shared<MachineImage>();
+  if (!SnapshotRing::Capture(m_system, image.get(), false))
   {
     ERROR_LOG_FMT(ROLLBACK, "CSS reload: the image at frame {} could not be taken", n);
     return;
@@ -306,7 +327,7 @@ bool Reloader::Reload(s64 n)
   const std::vector<u8> live(kept, kept + KEPT_RANGE.Size());
 
   SyncGpu(m_system);
-  if (!SnapshotRing::ReloadImage(m_system, image))
+  if (!SnapshotRing::ReloadImage(m_system, *image))
   {
     // The RAM may be half restored: the checks that resume a few frames on report the desync.
     ERROR_LOG_FMT(ROLLBACK, "CSS reload: the image of frame {} did not load at frame {}",

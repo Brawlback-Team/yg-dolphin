@@ -375,7 +375,7 @@ end
 8117C984 2C000000 2C000032    # cmpwi  r0, 0 -> 50: right stops at 50
 8117C988 418200B0 408100B0    # beq -> ble 0x8117CA38 (the handler's end)
 
-# Pads read on the main thread, once per frame (TEMP-E1B: rollback determinism). Brawl reads pads
+# Pads read on the main thread, once per frame (rollback determinism). Brawl reads pads
 # on gfPadReadThread, woken by a periodic OS alarm whose callback (gfPadSystem::_alarmCallback,
 # 0x80028B20) also counts frames at gfPadSystem+0x30; mainLoopSub turns that count into 1 to 3
 # game steps, and the thread pushes each read into gfPadStatusQueue, which updateGame pops. Which

@@ -22,6 +22,7 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <set>
 #include <utility>
 #include <vector>
@@ -131,6 +132,16 @@ bool HoldsJoins(const Tracker& tracker);
 // through a reload until released (Tracker::masked). Applied by Rollback::InputOverride.
 u16 MaskedButtons(int port);
 
+// What a Reloader needs to go on from a point of its timeline after the machine is put back there:
+// without it, a match whose START came before that point would end without its reload.
+struct Saved
+{
+  Tracker tracker;
+  // The newest CSS image and its frame; null when none is held.
+  s64 image_frame = -1;
+  std::shared_ptr<MachineImage> image;
+};
+
 // Runs the tracker on a machine: reads the facts from guest RAM, takes and keeps the CSS images,
 // and reloads. One per timeline: RingPort owns one in a session (and in replays and catch-up), the
 // test harness one for a plain recording run.
@@ -156,6 +167,9 @@ public:
   bool Unchecked(s64 n) const;
   // HoldsJoins for the newest frame stepped.
   bool HoldsJoins() const { return CssReload::HoldsJoins(m_tracker); }
+  // The state at the start of the next frame, and back to it once the machine is there again.
+  Saved Save() const;
+  void Load(const Saved& saved);
 
 private:
   void Capture(s64 n);
@@ -168,7 +182,7 @@ private:
   s64 m_last = -1;
   std::map<s64, Tracker> m_before;
   // CSS images by frame: the newest, and every one a rollback could make the newest again.
-  std::vector<std::pair<s64, MachineImage>> m_images;
+  std::vector<std::pair<s64, std::shared_ptr<MachineImage>>> m_images;
   std::set<s64> m_unchecked;
 };
 }  // namespace Rollback::CssReload

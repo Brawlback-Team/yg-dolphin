@@ -80,6 +80,16 @@ public:
   bool Unchecked(int frame) const;
   // True when a drop-in keyframe must wait: a match ended and its CSS reload hasn't run yet.
   bool HoldsJoins() const { return m_css_reload && m_css_reload->HoldsJoins(); }
+  // The CSS reload's side of a point this machine can be put back to (CssReload::Saved).
+  CssReload::Saved SaveCssReload() const
+  {
+    return m_css_reload ? m_css_reload->Save() : CssReload::Saved{};
+  }
+  void LoadCssReload(const CssReload::Saved& saved)
+  {
+    if (m_css_reload)
+      m_css_reload->Load(saved);
+  }
 
 private:
   Core::System& m_system;

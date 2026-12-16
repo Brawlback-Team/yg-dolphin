@@ -2281,6 +2281,34 @@ TEST(OrcaReplaySeekPoints, StayBoundedByThinning)
   EXPECT_EQ(empty_image.Size(), 0u);
 }
 
+TEST(OrcaReplaySeekPoints, PointsOfOneMatchShareItsCssImage)
+{
+  const auto with_css = [](int frame, s64 image_frame,
+                           std::shared_ptr<const std::vector<u8>> image) {
+    SeekPoints::Point point = TestPoint(frame, 100);
+    point.css_reload.image_frame = image_frame;
+    point.css_image = std::move(image);
+    return point;
+  };
+  const auto first = std::make_shared<const std::vector<u8>>(50);
+  const auto second = std::make_shared<const std::vector<u8>>(60);
+  SeekPoints points(10, 4, 10000);
+  EXPECT_EQ(points.LastCssImage(5), nullptr);
+  points.Add(with_css(10, 5, first));
+  EXPECT_EQ(points.LastCssImage(5), first);
+  EXPECT_EQ(points.LastCssImage(6), nullptr);
+  points.Add(with_css(20, 5, first));
+  points.Add(with_css(30, 25, second));
+  // The shared image counts once.
+  EXPECT_EQ(points.Bytes(), 3 * 100u + 50 + 60);
+  points.Add(with_css(40, 25, second));
+  points.Add(with_css(50, 25, second));
+  // Thinned to 20 and 40.
+  EXPECT_EQ(points.Size(), 2u);
+  EXPECT_EQ(points.Bytes(), 2 * 100u + 50 + 60);
+  EXPECT_EQ(points.AtOrBefore(39)->css_image, first);
+}
+
 TEST(OrcaReplaySeekPoints, SeekStartsFromTheClosestPlace)
 {
   using Rollback::ReplayStream::ChooseSeekStart;
