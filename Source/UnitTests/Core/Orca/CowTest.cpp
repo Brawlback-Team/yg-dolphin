@@ -737,6 +737,117 @@ void RestoreSkipsWhatAlreadyMatches(bool granules)
   EMM::UninstallExceptionHandler();
 }
 
+// Restores as a rollback does when no page holds compiled code: no page is reported.
+bool RestoreUnreported(u64 id, u64 live_unchanged_since = 0)
+{
+  return Rollback::Cow::Restore(
+      id, [](u32, u32, const u8*, const u8*) { ADD_FAILURE() << "a page left out was reported"; },
+      {}, [](u32) { return false; }, live_unchanged_since);
+}
+
+// Restores with every kind of page filter, with RAM changed or unchanged since the newest snapshot,
+// and with only some byte ranges tracked (as gameplay-only snapshots do) or all of RAM. Tracked
+// bytes go back, the others stay, and exactly the pages asked for are reported.
+void FilteredRestoresMatchFullCopies(bool regions, bool parallel)
+{
+  if (!EMM::IsExceptionHandlerSupported())
+    GTEST_SKIP() << "no fault handler on this platform";
+  Rollback::Cow::SetGranuleSavesForTest(true);
+  Common::ScopeGuard granules_off([] { Rollback::Cow::SetGranuleSavesForTest(false); });
+  Rollback::Cow::SetParallelDiffPagesForTest(parallel ? 1 : 0);
+  Common::ScopeGuard parallel_off([] { Rollback::Cow::SetParallelDiffPagesForTest(0); });
+  EMM::InstallExceptionHandler();
+  {
+    CowMemory memory;
+    ASSERT_TRUE(memory.Arm());
+    const u32 page = static_cast<u32>(Rollback::Cow::PageSize());
+    std::vector<u8> tracked(memory.Size(0) + memory.Size(1), regions ? 0 : 1);
+    if (regions)
+    {
+      // Part of a granule, parts of two pages, whole pages, and the end of the second area.
+      const std::vector<Rollback::PhysRange> include{
+          {page + 5, page + 9},
+          {2 * page + 10, 3 * page + 100},
+          {5 * page, 9 * page},
+          {0x10000000u + 4 * page + 64, 0x10000000u + 7 * page + 1},
+          {0x10000000u + 20 * page, 0x10000000u + 24 * page}};
+      ASSERT_TRUE(Rollback::Cow::SetTrackedRegions(&memory, include));
+      ASSERT_TRUE(Rollback::Cow::HasTrackedRegions());
+      for (const Rollback::PhysRange& range : include)
+      {
+        for (u32 at = range.phys_start; at < range.phys_end; ++at)
+          tracked[memory.Offset(at)] = 1;
+      }
+    }
+
+    std::mt19937 rng(23);
+    std::vector<std::pair<u64, std::vector<u8>>> ring;
+    int restores = 0;
+    for (int step = 0; step < 600; ++step)
+    {
+      const int writes = static_cast<int>(rng() % 30);
+      for (int w = 0; w < writes; ++w)
+        memory.Write(rng);
+      if (ring.size() == 6)
+      {
+        Rollback::Cow::Drop(ring.front().first);
+        ring.erase(ring.begin());
+      }
+      ring.emplace_back(Rollback::Cow::Snapshot(), memory.Copy());
+      if (rng() % 3 != 0)
+        continue;
+
+      const bool unchanged = rng() % 2 == 0;
+      const u64 word = unchanged ? ring.back().first : 0;
+      if (!unchanged)
+      {
+        for (int w = 0; w < 20; ++w)
+          memory.Write(rng);
+      }
+      // Report no page, every second page, or (no filter) all of them.
+      const u32 kind = rng() % 3;
+      const auto wanted = [&](u32 physical) {
+        return kind == 2 || (kind == 1 && (physical / page) % 2 == 1);
+      };
+      const std::size_t target = rng() % ring.size();
+      const std::vector<u8> before = memory.Copy();
+      std::vector<u8> reported(before.size(), 0);
+      const auto changed = [&](u32 physical, u32 length, const u8* live, const u8* saved) {
+        EXPECT_TRUE(wanted(physical)) << "step " << step;
+        const std::size_t at = memory.Offset(physical);
+        EXPECT_EQ(std::memcmp(live, &before[at], length), 0) << "step " << step;
+        for (u32 i = 0; i < length; ++i)
+        {
+          EXPECT_EQ(saved[i], tracked[at + i] ? ring[target].second[at + i] : before[at + i]);
+          reported[at + i] = 1;
+        }
+      };
+      ASSERT_TRUE(Rollback::Cow::Restore(
+          ring[target].first, changed, {},
+          kind == 2 ? Rollback::Cow::ReportPageFilter{} : Rollback::Cow::ReportPageFilter{wanted},
+          word));
+      ++restores;
+
+      std::vector<u8> expected = before;
+      for (std::size_t i = 0; i < expected.size(); ++i)
+      {
+        if (tracked[i])
+          expected[i] = ring[target].second[i];
+        const u32 physical = i < memory.Size(0) ?
+                                 static_cast<u32>(i) :
+                                 0x10000000u + static_cast<u32>(i - memory.Size(0));
+        if (expected[i] != before[i] && wanted(physical) && !reported[i])
+          ADD_FAILURE() << "step " << step << ": byte " << i << " changed unreported";
+      }
+      ASSERT_EQ(memory.Copy(), expected) << "step " << step << " kind " << kind;
+      ring.resize(target + 1);
+    }
+    EXPECT_GT(restores, 100);
+    Rollback::Cow::Disarm(&memory);
+  }
+  EMM::UninstallExceptionHandler();
+}
+
 // Dropping the newest snapshot leaves the one before it newest. What is saved after that (pages
 // first written then, and hot pages' old bytes logged at the next snapshot) is newer than that
 // snapshot's own saved pages, so a restore to it must still end with its own bytes. Also with
@@ -768,7 +879,7 @@ void DropNewestKeepsRestoreOrder(bool parallel)
     Rollback::Cow::Snapshot();
     p[0] = 3;
     EXPECT_EQ(Rollback::Cow::Checksum(first), hash_first);
-    ASSERT_TRUE(Rollback::Cow::Restore(first, {}));
+    ASSERT_TRUE(RestoreUnreported(first));
     EXPECT_EQ(memory.Copy(), at_first);
 
     // Every snapshot dropped: the hot pages' shadows still follow RAM, so the next snapshot's log
@@ -814,7 +925,7 @@ void DropNewestKeepsRestoreOrder(bool parallel)
                                                      {copy.data() + memory.Size(0), memory.Size(1)}))
               << "step " << step;
         if (step % 2)
-          ASSERT_TRUE(Rollback::Cow::Restore(ring[target].first, {}));
+          ASSERT_TRUE(RestoreUnreported(ring[target].first));
         else
           ASSERT_TRUE(Rollback::Cow::Restore(ring[target].first,
                                              [](u32, u32, const u8*, const u8*) {}));
@@ -859,12 +970,12 @@ void LiveUnchangedWordIsChecked()
     const std::vector<u8> at_older = memory.Copy();
     const u64 newer = Rollback::Cow::Snapshot();
     // Nothing written since `newer`: the word holds.
-    ASSERT_TRUE(Rollback::Cow::Restore(older, {}, {}, {}, newer));
+    ASSERT_TRUE(RestoreUnreported(older, newer));
     EXPECT_EQ(memory.Copy(), at_older);
 
     // `older` is the newest now; a word still naming `newer` is stale.
     p[0] = 2;
-    ASSERT_TRUE(Rollback::Cow::Restore(older, {}, {}, {}, newer));
+    ASSERT_TRUE(RestoreUnreported(older, newer));
     EXPECT_EQ(memory.Copy(), at_older);
 
     // A word for the newest snapshot, but another thread prepared and made a write the caller
@@ -874,7 +985,7 @@ void LiveUnchangedWordIsChecked()
       std::memset(p, 7, 64);
     });
     writer.join();
-    ASSERT_TRUE(Rollback::Cow::Restore(older, {}, {}, {}, older));
+    ASSERT_TRUE(RestoreUnreported(older, older));
     EXPECT_EQ(memory.Copy(), at_older);
 
     Rollback::Cow::Disarm(&memory);
@@ -890,6 +1001,26 @@ TEST(OrcaCow, DropNewestKeepsRestoreOrder)
 TEST(OrcaCow, DropNewestKeepsRestoreOrderParallel)
 {
   DropNewestKeepsRestoreOrder(true);
+}
+
+TEST(OrcaCow, FilteredRestoresMatchFullCopies)
+{
+  FilteredRestoresMatchFullCopies(false, false);
+}
+
+TEST(OrcaCow, FilteredRestoresMatchFullCopiesParallel)
+{
+  FilteredRestoresMatchFullCopies(false, true);
+}
+
+TEST(OrcaCow, TrackedRegionRestoresMatchFullCopies)
+{
+  FilteredRestoresMatchFullCopies(true, false);
+}
+
+TEST(OrcaCow, TrackedRegionRestoresMatchFullCopiesParallel)
+{
+  FilteredRestoresMatchFullCopies(true, true);
 }
 
 TEST(OrcaCow, LiveUnchangedWordIsChecked)
