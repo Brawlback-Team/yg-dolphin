@@ -143,13 +143,15 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
   auto updated = Orca::UX::ParseGamePatches(b, &error);
   ASSERT_TRUE(original) << error;
   ASSERT_TRUE(updated) << error;
-  // PPLUS321 adds the draw-before-copy groups (as RSBE01.patches; PPLUS32 is pinned): 15 words.
+  // PPLUS321 adds the draw-before-copy groups (as RSBE01.patches; PPLUS32 is pinned): 60 words.
   const auto draw_before_copy = [](const Orca::UX::GamePatch& p) {
-    return (p.address >= 0x806F45B0 && p.address < 0x806F45D0) ||
+    return (p.address >= 0x806F45B0 && p.address < 0x806F4670) ||
            (p.address >= 0x80017910 && p.address < 0x80017920) ||
-           (p.address >= 0x800179B4 && p.address < 0x800179C0);
+           (p.address >= 0x800179B4 && p.address < 0x800179C0) ||
+           (p.address >= 0x80023C34 && p.address < 0x80023C40) ||
+           (p.address >= 0x80023FCC && p.address < 0x80023FD8);
   };
-  ASSERT_EQ(std::erase_if(*updated, draw_before_copy), 15u);
+  ASSERT_EQ(std::erase_if(*updated, draw_before_copy), 60u);
   ASSERT_EQ(original->size(), updated->size());
   unsigned moved = 0;
   for (size_t i = 0; i < original->size(); ++i)

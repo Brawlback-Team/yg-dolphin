@@ -543,9 +543,11 @@ TEST(OrcaGamePatches, TheBrawlOnlineButtonIsRetiredInCode)
 
 TEST(OrcaGamePatches, RenderReorderWaitsForItsCave)
 {
-  // renderNormal's branch to the cave (0x800179B8) and the nop of its sync call land only while
-  // sora_scene, which holds the cave, is loaded, and in the same boundary as the cave.
+  // renderNormal's branch to the copy's cave (0x800179B8), its call of the clear's cave
+  // (0x80017918) and the copy without a clear (0x80023FD0) land only while sora_scene, which holds
+  // the caves, is loaded, and in the same boundary as the caves.
   constexpr u32 SORA_WORD = 0x806F45D0;
+  constexpr u32 CAVES_LAST = 0x806F466C;
   for (const char* name : {"RSBE01.patches", "PPLUS321.patches"})
   {
     SCOPED_TRACE(name);
@@ -558,30 +560,41 @@ TEST(OrcaGamePatches, RenderReorderWaitsForItsCave)
       Write(PlanGamePatches(patches, m, true), m);
     };
     const auto reordered = [&] {
-      return m.Read32(0x80017914) == 0x60000000 && m.Read32(0x80017918) == 0x60000000 &&
+      return m.Read32(0x80017914) == 0x387E0058 && m.Read32(0x80017918) == 0x486DCCBD &&
              m.Read32(0x800179B8) == 0x486DCBF8;
     };
     // Before sora_scene loads: other bytes at the cave and at its word.
-    for (u32 a = 0x806F45B0; a <= SORA_WORD; a += 4)
+    for (u32 a = 0x806F45B0; a <= CAVES_LAST; a += 4)
       m.Write32(a, 0);
     boundary();
     EXPECT_EQ(m.Read32(0x80017918), 0x4800C1CDu);
     EXPECT_EQ(m.Read32(0x800179B8), 0x80010014u);
+    EXPECT_EQ(m.Read32(0x80023FD0), 0x38800001u);
     // It loads: the cave lands and renderNormal switches over at the same boundary.
     for (const GamePatch& p : patches)
     {
-      if (p.address >= 0x806F45B0 && p.address < SORA_WORD)
+      if (p.address >= 0x806F45B0 && p.address <= CAVES_LAST)
         m.Write32(p.address, *p.original);
     }
     m.Write32(SORA_WORD, 0x2C160007);
     boundary();
     EXPECT_EQ(m.Read32(0x806F45B4), 0x4B92F531u);  // bl gfFrameBuffer::sync
     EXPECT_TRUE(reordered());
+    // The copy leaves the picture in the EFB for gfKeepFrameBuffer::update, which shows it while a
+    // scene loads (else plain white); the next renderNormal clears it, with a trigger that clears
+    // and has no XFB copy, which would be shown.
+    EXPECT_EQ(m.Read32(0x80023FD0), 0x38800000u);
+    EXPECT_EQ(m.Read32(0x80023C38), 0x60000000u);  // nor does sync when it skips the copy
+    EXPECT_EQ(m.Read32(0x806F4650), 0x3C605200u);
+    EXPECT_EQ(m.Read32(0x806F4654), 0x60630800u);
+    EXPECT_EQ(m.Read32(CAVES_LAST), 0x4E800020u);  // blr
     // Gone again: renderNormal gets its own words back.
     m.Write32(SORA_WORD, 0);
     boundary();
     EXPECT_EQ(m.Read32(0x80017914), 0x387E0058u);
     EXPECT_EQ(m.Read32(0x80017918), 0x4800C1CDu);
     EXPECT_EQ(m.Read32(0x800179B8), 0x80010014u);
+    EXPECT_EQ(m.Read32(0x80023FD0), 0x38800001u);
+    EXPECT_EQ(m.Read32(0x80023C38), 0x480003F5u);
   }
 }
