@@ -265,13 +265,18 @@ bool UsesGameplayChecksum(Core::System& system)
   return GameplayOnlyEnabled() && IsInMeleeGameplay(system, 30);
 }
 
-u64 ComparableRamChecksum(Core::System& system)
+u64 JoinChecksum(Core::System& system)
 {
-  if (Cow::HasTrackedRegions() || UsesGameplayChecksum(system))
+  if (UsesGameplayChecksum(system))
     return GameplayStateHash(system);
   auto& memory = system.GetMemory();
   return RamChecksum({memory.GetRAM(), memory.GetRamSize()},
                      {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
+}
+
+u64 ComparableRamChecksum(Core::System& system)
+{
+  return Cow::HasTrackedRegions() ? GameplayStateHash(system) : JoinChecksum(system);
 }
 
 bool InSnapshotDoState()

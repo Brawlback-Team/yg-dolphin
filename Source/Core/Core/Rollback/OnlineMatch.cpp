@@ -811,10 +811,7 @@ void StartKeyframe(Core::System& system, Match& match, int frame,
   Orca::Net::ReplayArchive replay = match.replay;
   replay.boundary = *boundary;
   replay.frames.resize(static_cast<size_t>(frame - replay.first_frame));
-  auto& memory = system.GetMemory();
-  replay.target_hash = final_hash ? *final_hash :
-      RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                  {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
+  replay.target_hash = final_hash ? *final_hash : JoinChecksum(system);
   job->capture_ms = MsSince(capture_start);
   KeyframeJob* const raw = job.get();
   Orca::Net::KeyframeStore* const store = match.store.get();
@@ -2937,10 +2934,7 @@ ReplayStep AdvanceReplay(Core::System& system, Match& match, const FrameHook& on
     }
     return ReplayStep::Running;
   }
-  auto& memory = system.GetMemory();
-  const u64 hash = RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                              {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
-  if (hash != match.replay.target_hash)
+  if (JoinChecksum(system) != match.replay.target_hash)
   {
     if (!RestoreBeforeJoin(system, match))
     {

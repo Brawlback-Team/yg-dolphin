@@ -245,6 +245,10 @@ u64 RamChecksum(std::span<const u8> mem1, std::span<const u8> mem2,
 // True when desync checksums hash the gameplay state (GameplayStateHash) instead of all of RAM:
 // gameplay-only snapshots are on and the game is in a match.
 bool UsesGameplayChecksum(Core::System& system);
+// What a joiner's replay of the host's inputs must reproduce. In a match with gameplay-only snapshots
+// that is the gameplay state: the rest of the host's RAM drifts with its rollbacks, and the joiner's
+// replay has none.
+u64 JoinChecksum(Core::System& system);
 // The checksum of live RAM that a snapshot taken now would have: RamChecksum of MEM1 and MEM2, or
 // GameplayStateHash in a match while gameplay-only snapshots are on.
 u64 ComparableRamChecksum(Core::System& system);
