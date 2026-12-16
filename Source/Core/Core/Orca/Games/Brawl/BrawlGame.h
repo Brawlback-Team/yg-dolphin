@@ -34,11 +34,12 @@ inline constexpr std::string_view BRAWL_REV2_LAUNCHER = "brawl-rev2-launcher";
 // Revision 2 pins native team colours from the synchronized room pairing. Revision 3 writes With
 // Anyone's page as Brawl Online's (its rows' words and labels) when the ONLINE page's third button
 // opened it. Revision 4 makes that page's rows YouGame's Casual and With Friends: their words name
-// YouGame, and their character selects carry Casual's and With Friends' titles.
-inline constexpr int BRAWL_REV2_COMPAT = 4;
-inline constexpr int BRAWL_REV2_PPLUS_COMPAT = 4;
-inline constexpr int BRAWL_REV2_RESULTS_COMPAT = 1;
-inline constexpr int BRAWL_REV2_LAUNCHER_COMPAT = 0;
+// YouGame, and their character selects carry Casual's and With Friends' titles. Revision 5 (2 and
+// 1 for the other two) puts the clear color back when a session leaves the main menu.
+inline constexpr int BRAWL_REV2_COMPAT = 5;
+inline constexpr int BRAWL_REV2_PPLUS_COMPAT = 5;
+inline constexpr int BRAWL_REV2_RESULTS_COMPAT = 2;
+inline constexpr int BRAWL_REV2_LAUNCHER_COMPAT = 1;
 
 // The game `profile` runs (null: no session). Static for a boot: the profile and mod.json only,
 // never memory.

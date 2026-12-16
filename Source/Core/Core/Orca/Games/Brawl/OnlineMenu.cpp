@@ -51,6 +51,24 @@ bool Pointer(const GuestMemory& m, u32 p)
   return p % 4 == 0 && m.Valid(p);
 }
 
+// Leaves the main menu `manager` runs as the menu's own exit does: the clear color back, then the
+// code, then the step. The caller has checked that the menu is built and can be left.
+void LeaveMainMenu(GuestMemory& m, u32 manager, u32 exit)
+{
+  const u32 menu = m.Read32(manager + MANAGER_SCENE);
+  const u32 saved = menu + FriendsMove::MENU_SAVED_COLOR;
+  const u32 countdown = menu + FriendsMove::MENU_COLOR_COUNTDOWN;
+  if (Pointer(m, saved) && m.Valid(countdown) && m.Read8(countdown) == 0 &&
+      Pointer(m, FriendsMove::FRAME_BUFFER))
+  {
+    const u32 color = m.Read32(FriendsMove::FRAME_BUFFER) + FriendsMove::FRAME_BUFFER_COLOR;
+    if (Pointer(m, color))
+      m.Write32(color, m.Read32(saved));
+  }
+  m.Write32(manager + MANAGER_EXIT_CODE, exit);
+  m.Write32(manager + MANAGER_STEP, FriendsMove::STEP_EXIT);
+}
+
 // The name of the object (a scene or a sequence) the manager's field at `field` points to.
 std::string ReadManagerName(const GuestMemory& m, u32 field)
 {
@@ -528,9 +546,7 @@ bool Frame(const Core::CPUThreadGuard& guard, int frame, bool resimulating,
   put8(B::FRIENDS_TAG, B::FRIENDS_TAG_VALUE);
   if (!out.move)
     return false;
-  // Same as the menu's own exit (muMenuMain, 0x81176828): the code, then the step.
-  m.Write32(manager + MANAGER_EXIT_CODE, EXIT_WITH_FRIENDS);
-  m.Write32(manager + MANAGER_STEP, STEP_EXIT);
+  LeaveMainMenu(m, manager, EXIT_WITH_FRIENDS);
   if (!resimulating)
   {
     NOTICE_LOG_FMT(ROLLBACK,
@@ -578,11 +594,7 @@ bool Apply(GuestMemory& m, u32 exit)
 {
   if (!Orca::Net::ValidMenuExit(exit) || !Read(m).menu_built)
     return false;
-  // Same as the menu's own exit (muMenuMain, 0x81176828), and FriendsMove's: the code, then the
-  // step.
-  const u32 manager = m.Read32(SCENE_MANAGER);
-  m.Write32(manager + MANAGER_EXIT_CODE, exit);
-  m.Write32(manager + MANAGER_STEP, FriendsMove::STEP_EXIT);
+  LeaveMainMenu(m, m.Read32(SCENE_MANAGER), exit);
   return true;
 }
 
