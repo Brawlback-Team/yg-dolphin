@@ -465,6 +465,14 @@ bool Holding()
   return s_holding.load(std::memory_order_relaxed);
 }
 
+void DropHold()
+{
+  if (!Holding())
+    return;
+  TheState().machine = Machine{HOLD_LIMIT_WAITS};
+  s_holding.store(false, std::memory_order_relaxed);
+}
+
 std::optional<std::string> TakeFailure()
 {
   return std::exchange(TheState().failure, std::nullopt);
