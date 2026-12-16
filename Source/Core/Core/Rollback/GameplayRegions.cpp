@@ -736,6 +736,7 @@ struct Cleared
   u32 addr = 0;
   u8 before = 0;
   u8 written = 0;
+  u8 mask = 0;  // the bits that are ours; the game may change the others during the skipped frame
 };
 
 Cleared s_cleared[2 * LAYERS + 1]{};
@@ -786,8 +787,8 @@ void Restore(Core::System& system)
   for (int n = 0; n < s_count; ++n)
   {
     const Cleared& c = s_cleared[n];
-    if (u8* p = RamPtr(mem, c.addr); p && *p == c.written)
-      Write(p, c.before);
+    if (u8* p = RamPtr(mem, c.addr); p && (*p & c.mask) == (c.written & c.mask))
+      Write(p, static_cast<u8>((*p & ~c.mask) | (c.before & c.mask)));
   }
   s_count = 0;
 }
@@ -817,7 +818,7 @@ void Suppress(Core::System& system)
       return;
     const u8 before = *p;
     const u8 after = static_cast<u8>(before & ~bit);
-    s_cleared[s_count++] = {addr, before, after};
+    s_cleared[s_count++] = {addr, before, after, bit};
     Write(p, after);
   };
 
@@ -830,7 +831,7 @@ void Suppress(Core::System& system)
     if (on_p && slot_p && *on_p != 0 && static_cast<s8>(*slot_p) >= 0)
     {
       const u8 before = *slot_p;
-      s_cleared[s_count++] = {copy + 1, before, NO_COPY};
+      s_cleared[s_count++] = {copy + 1, before, NO_COPY, 0xFF};
       Write(slot_p, NO_COPY);
     }
   }

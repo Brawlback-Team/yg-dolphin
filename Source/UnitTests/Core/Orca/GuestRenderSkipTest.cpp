@@ -43,8 +43,10 @@ TEST(GuestRenderSkip, ASnapshotNeverHoldsTheClearedDrawBits)
   Rollback::GuestRenderSkip::Suppress(system);
   EXPECT_EQ(memory.Read_U8(draw_flag), 0);
   memory.Write_U8(1, game_byte);
+  // Brawl changes another bit of the same byte (0x8000E590) while the draw bit is cleared.
+  memory.Write_U8(0x40, draw_flag);
   Rollback::GuestRenderSkip::Restore(system);
-  EXPECT_EQ(memory.Read_U8(draw_flag), 0x80);
+  EXPECT_EQ(memory.Read_U8(draw_flag), 0xC0);
 
   // A rollback to the start of the skipped frame, when the layer was on.
   ASSERT_TRUE(Rollback::Cow::Restore(snapshot, [](u32, u32, const u8*, const u8*) {}));
