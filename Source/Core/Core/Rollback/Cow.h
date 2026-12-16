@@ -79,7 +79,7 @@ bool HasTrackedRegions();
 u64 Snapshot();
 bool Has(u64 id);
 // Puts RAM back as it was at snapshot `id`, calling changed() once for each granule
-// (UndoLog::GRANULE bytes, or the page if smaller) written since that differs, just before it is
+// (Granules::SIZE bytes, or the page if smaller) written since that differs, just before it is
 // overwritten: `live` holds its current bytes and `saved` the ones it gets back. Granules that
 // already match are neither reported nor written. Calls come in no particular address order.
 // Newer snapshots are dropped and `id` becomes the newest, with an empty log. False if `id` is

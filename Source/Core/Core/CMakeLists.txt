@@ -763,6 +763,7 @@ add_library(core
   Rollback/FileLoadHold.h
   Rollback/GameplayRegions.cpp
   Rollback/GameplayRegions.h
+  Rollback/Granules.h
   Rollback/Harness.cpp
   Rollback/Harness.h
   Rollback/InputGate.cpp
@@ -777,8 +778,6 @@ add_library(core
   Rollback/Rollback.h
   Rollback/SessionPort.cpp
   Rollback/SessionPort.h
-  Rollback/UndoLog.cpp
-  Rollback/UndoLog.h
   State.cpp
   State.h
   SyncIdentifier.h
