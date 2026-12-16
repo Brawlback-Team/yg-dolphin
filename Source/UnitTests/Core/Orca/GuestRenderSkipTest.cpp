@@ -60,6 +60,8 @@ TEST(GuestRenderSkip, SkipsOnlyThePassesItsModeCovers)
   EXPECT_TRUE(Wanted(2, true, false, true, true));
   EXPECT_FALSE(Wanted(2, false, false, true, true));
   EXPECT_FALSE(Wanted(0, true, true, true, true));
+  // A session that ended during a re-run leaves `intermediate` set.
+  EXPECT_FALSE(Wanted(1, false, true, true, true));
 }
 
 TEST(GuestRenderSkip, NotWhileChecksCompareAllOfRam)

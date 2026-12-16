@@ -774,7 +774,7 @@ int Mode()
 bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checksum,
             bool gameplay_snapshots)
 {
-  const bool pass = (mode >= 2 && resimulating) || (mode == 1 && intermediate);
+  const bool pass = resimulating && (mode >= 2 || (mode == 1 && intermediate));
   return pass && gameplay_checksum && gameplay_snapshots;
 }
 
@@ -789,6 +789,11 @@ void Restore(Core::System& system)
     if (u8* p = RamPtr(mem, c.addr); p && *p == c.written)
       Write(p, c.before);
   }
+  s_count = 0;
+}
+
+void Forget()
+{
   s_count = 0;
 }
 
