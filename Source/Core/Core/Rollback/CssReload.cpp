@@ -210,6 +210,11 @@ u16 MaskedButtons(int port)
   return port >= 0 && port < static_cast<int>(s_masked.size()) ? s_masked[port] : u16{0};
 }
 
+std::string KeyPart()
+{
+  return Orca::GetEnv("YG_CSS_RELOAD") == "0" ? "|cssreload=0" : "";
+}
+
 Saved Reloader::Save() const
 {
   Saved saved;
@@ -232,7 +237,7 @@ void Reloader::Load(const Saved& saved)
 
 bool Reloader::Wanted()
 {
-  if (Orca::GetEnv("YG_CSS_RELOAD") == "0" || !GameplayOnlyEnabled())
+  if (!KeyPart().empty() || !GameplayOnlyEnabled())
     return false;
   const Orca::Profile* profile = Orca::ActiveProfile();
   return profile && profile->game_id == "PPLUS321";

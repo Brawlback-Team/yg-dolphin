@@ -18,6 +18,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/Swap.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/System.h"
 
 namespace Rollback
@@ -451,7 +452,8 @@ std::string GameplayKeyPart()
   std::string contents;
   if (!File::ReadFileToString(RegionSetPath(), contents))
     return "|gameplay=-";
-  return fmt::format("|gameplay={:016x}", XXH3_64bits(contents.data(), contents.size()));
+  return fmt::format("|gameplay={:016x}", XXH3_64bits(contents.data(), contents.size())) +
+         CssReload::KeyPart();
 }
 
 u32 CurrentMeleeGameFrame(Core::System& system)

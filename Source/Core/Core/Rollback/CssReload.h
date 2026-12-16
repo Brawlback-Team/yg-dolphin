@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -141,6 +142,10 @@ struct Saved
   s64 image_frame = -1;
   std::shared_ptr<MachineImage> image;
 };
+
+// "|cssreload=0" while YG_CSS_RELOAD=0, else empty: a peer that does not reload is out of step after
+// the first match.
+std::string KeyPart();
 
 // Runs the tracker on a machine: reads the facts from guest RAM, takes and keeps the CSS images,
 // and reloads. One per timeline: RingPort owns one in a session (and in replays and catch-up), the
