@@ -107,6 +107,8 @@ bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checks
             bool gameplay_snapshots);
 void Suppress(Core::System& system);
 void Restore(Core::System& system);
+// Forgets the cleared bits of a frame the game was stopped in: they belong to RAM that is gone.
+void Forget();
 u64 SkippedPasses();
 }  // namespace GuestRenderSkip
 }  // namespace Rollback

@@ -19,6 +19,7 @@
 #include "Core/Orca/Session/Replay.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/FileLoadHold.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/System.h"
 #include "VideoCommon/Fifo.h"
@@ -109,6 +110,8 @@ RingPort::~RingPort()
     s_active = nullptr;
   m_ring.Reset(m_system);
   Rollback::SetResimulating(false);
+  Rollback::SetResimIntermediate(false);
+  GuestRenderSkip::Forget();
   FileLoadHold::DropHold();
   if (m_unthrottled)
     Core::SetIsThrottlerTempDisabled(false);
