@@ -1371,7 +1371,10 @@ void Player::Finish(const PlayerHost& host, bool ok, const std::string& why)
   m_over = true;
   if (m_product)
     Broadcast::StopReplay();
-  host.stop(ok ? "The replay is over; " + std::string(comparison) :
+  host.stop(ok && m_mismatched > 0 ?
+                 "The replay is over; it differs from the recording from frame " +
+                     std::to_string(m_first_mismatch) :
+             ok ? "The replay is over; " + std::string(comparison) :
                  "The replay couldn't be played: " + why);
 }
 

@@ -333,7 +333,8 @@ TEST_F(OrcaSnapshot, LabeledReplayComparesGameplayStateWhateverTheNames)
   const Case cases[] = {
       {true, false, -1, compared, "done ok frames=121 checked=2 mismatched=0 first_mismatch=-1"},
       {true, true, -1, compared, "done ok frames=121 checked=2 mismatched=0 first_mismatch=-1"},
-      {true, false, 90, compared, "done fail frames=121 checked=2 mismatched=1 first_mismatch=120"},
+      {true, false, 90, "The replay is over; it differs from the recording from frame 120",
+       "done fail frames=121 checked=2 mismatched=1 first_mismatch=120"},
       {false, false, -1, skipped, "done ok frames=121 checked=0 mismatched=0 first_mismatch=-1"},
       {false, true, -1, skipped, "done ok frames=121 checked=0 mismatched=0 first_mismatch=-1"},
   };
