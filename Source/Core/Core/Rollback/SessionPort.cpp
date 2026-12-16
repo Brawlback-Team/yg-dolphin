@@ -112,6 +112,7 @@ RingPort::~RingPort()
   Rollback::SetResimulating(false);
   Rollback::SetResimIntermediate(false);
   GuestRenderSkip::Forget();
+  DirectPads::Clear();
   FileLoadHold::DropHold();
   if (m_unthrottled)
     Core::SetIsThrottlerTempDisabled(false);
