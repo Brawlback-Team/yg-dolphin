@@ -160,6 +160,10 @@ void OnLoaded(Core::System& system);
 // it takes to emulate.
 bool Holding();
 
+// Forgets a hold the game was stopped in: it would leave the next game in this process without a
+// speed limit. At a frame boundary no hold is running, so this changes nothing there.
+void DropHold();
+
 // The error of a hold that gave up, once; the session step ends the session with it.
 std::optional<std::string> TakeFailure();
 }  // namespace Rollback::FileLoadHold

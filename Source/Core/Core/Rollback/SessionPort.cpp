@@ -109,6 +109,7 @@ RingPort::~RingPort()
     s_active = nullptr;
   m_ring.Reset(m_system);
   Rollback::SetResimulating(false);
+  FileLoadHold::DropHold();
   if (m_unthrottled)
     Core::SetIsThrottlerTempDisabled(false);
 }
