@@ -151,6 +151,7 @@ struct Counters
   u64 pages_copied = 0;    // hot pages copied up front (with granule saves: shadows made)
   u64 pages_diffed = 0;    // shadowed pages compared with their shadows (granule saves)
   u64 granules_logged = 0;  // granules those comparisons logged
+  u64 pages_put_back = 0;  // by restores, once for each undo log that held the page
   u64 pages_reprotected = 0;
   u64 remaps = 0;  // mapping changes while armed
 };

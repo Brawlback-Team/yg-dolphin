@@ -317,7 +317,9 @@ struct PartSlice
 struct FaultEntry
 {
   u32 page;
-  u8* data;  // page_size bytes from Tracker::fault_free (signal-safe, no malloc in HandleFault)
+  // page_size bytes from Tracker::fault_free. Each snapshot refills that list, so a fault rarely
+  // allocates; it still does when more pages than RESERVE_PAGES fault before the next snapshot.
+  u8* data;
 };
 
 // One snapshot's undo log. Recycled across snapshots via Tracker::free_logs (zero per-frame heap
@@ -1997,6 +1999,7 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
         [&](u32 page, const u8* data) {
           if (t.region_filtered && !t.page_tracked[page])
             return;
+          ++t.counters.pages_put_back;
           if (want_report(page))
           {
             u8* const target = ensure_reported(page);
@@ -2017,6 +2020,7 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
         [&](u32 page, const Granules& mask, const u8* packed) {
           if (t.region_filtered && !t.page_tracked[page])
             return;
+          ++t.counters.pages_put_back;
           if (want_report(page))
           {
             u8* const target = ensure_reported(page);

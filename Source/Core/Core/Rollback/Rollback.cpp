@@ -644,6 +644,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
   CodeKeepCheck code(jit, rule != KeepRule::Old && slot->jit_generation != 0 &&
                               slot->jit_generation == JitInterface::CodeGeneration());
   std::vector<u32> changed_blocks;  // 4 KB, by physical address
+  const u64 put_back_before = Diag::SnapTime() ? Cow::GetCounters().pages_put_back : 0;
   if (slot->cow_id != 0)
   {
     const bool keep_by_code = code.Possible() && rule == KeepRule::AllButChangedCode;
@@ -794,7 +795,9 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
   {
     Diag::AddRingLoad(
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-        changed_blocks.size(), kept, blocks_dropped);
+        slot->cow_id != 0 ? Cow::GetCounters().pages_put_back - put_back_before :
+                            changed_blocks.size(),
+        kept, blocks_dropped);
   }
   return true;
 }

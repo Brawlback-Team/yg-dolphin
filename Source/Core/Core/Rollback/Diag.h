@@ -50,7 +50,7 @@ void AddSnapshotSave(double state_ms, double mem1_ms, double mem2_ms);
 void AddCowSave(double state_ms, double protect_ms);
 // `kept`: what the load did with compiled code (Rollback.h CodeKeepCheck); it dropped
 // `blocks_dropped` blocks.
-void AddRingLoad(double ms, std::size_t changed_blocks, CodeKept kept, std::size_t blocks_dropped);
+void AddRingLoad(double ms, u64 pages_put_back, CodeKept kept, std::size_t blocks_dropped);
 // JIT blocks compiled while one rollback's frames were re-run.
 void AddRerunCompiles(std::size_t blocks);
 void AddPortSave(double ms);
