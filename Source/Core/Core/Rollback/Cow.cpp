@@ -46,8 +46,8 @@
 #include "Core/Core.h"
 #include "Core/HW/Memmap.h"
 #include "Core/MemTools.h"
+#include "Core/Rollback/Granules.h"
 #include "Core/Rollback/Rollback.h"
-#include "Core/Rollback/UndoLog.h"
 #include "Core/System.h"
 
 namespace Rollback::Cow
@@ -57,7 +57,7 @@ namespace
 constexpr u32 MEM2_PHYSICAL = 0x10000000u;
 constexpr std::size_t MAX_VIEWS = 64;
 constexpr std::size_t MAX_PARTS = 9;  // 1 caller + up to 8 helper threads
-constexpr std::size_t GRANULE = UndoLog::GRANULE;
+constexpr std::size_t GRANULE = Granules::SIZE;
 static_assert(GRANULE == 64, "SIMD granule kernels assume 64-byte granules");
 // The widest single host store (AVX-512, arm64 DC ZVA).
 constexpr std::size_t MAX_ACCESS = 64;
@@ -299,7 +299,7 @@ struct DeltaHeader
 {
   u32 page;
   u32 offset;
-  UndoLog::Granules mask;
+  Granules mask;
 };
 
 struct PartSlice
@@ -408,7 +408,7 @@ struct Tracker
   std::size_t page_size = 0;
   std::size_t page_count = 0;
   std::size_t granules_per_page = 0;
-  UndoLog::Granules all_granules{};
+  Granules all_granules{};
   std::vector<Area> areas;
   std::vector<std::size_t> area_first_page;
   std::vector<ViewInfo> views;
@@ -449,7 +449,7 @@ struct Tracker
   std::vector<u8> page_tracked;
   std::vector<u8> page_full_granules;
   std::vector<u8> page_partial;
-  std::vector<UndoLog::Granules> page_granules;
+  std::vector<Granules> page_granules;
   std::vector<u32> page_partial_begin;
   std::vector<u32> page_partial_end;
   std::vector<PartialGranule> partial_granules;
@@ -858,10 +858,10 @@ void SyncBlock4K_NEON(u8* __restrict live, const u8* __restrict shadow)
 }
 #endif
 
-UndoLog::Granules FusedDiffFullPage(const u8* live, u8* shadow, std::size_t page_size, u8* out,
+Granules FusedDiffFullPage(const u8* live, u8* shadow, std::size_t page_size, u8* out,
                                     std::size_t* out_bytes)
 {
-  UndoLog::Granules mask;
+  Granules mask;
   std::size_t total_written = 0;
   const std::size_t blocks = page_size / 4096;
   if (blocks > 0 && page_size % 4096 == 0)
@@ -920,10 +920,10 @@ UndoLog::Granules FusedDiffFullPage(const u8* live, u8* shadow, std::size_t page
   return mask;
 }
 
-UndoLog::Granules FusedDiffFilteredPage(const Tracker& t, const HotPage& hp, u8* out,
+Granules FusedDiffFilteredPage(const Tracker& t, const HotPage& hp, u8* out,
                                         std::size_t* out_bytes)
 {
-  UndoLog::Granules mask;
+  Granules mask;
   std::size_t written = 0;
   const u8* const live = hp.live;
   u8* const shadow = hp.shadow;
@@ -1349,7 +1349,7 @@ void FinalizeHotPages(Tracker& t, bool update_heat)
       HotPage& hp = t.hot_pages[i];
       u8* const dst = slice.payload.EnsureTail(page_size);
       std::size_t written = 0;
-      const UndoLog::Granules mask =
+      const Granules mask =
           hp.full_granules ? FusedDiffFullPage(hp.live, hp.shadow, page_size, dst, &written) :
                              FusedDiffFilteredPage(t, hp, dst, &written);
       if (written > 0)
@@ -1487,7 +1487,7 @@ void PagesAt(const Tracker& t, u64 id, std::size_t first, std::size_t end,
   {
     u32 page;
     bool whole;
-    UndoLog::Granules mask;
+    Granules mask;
     const u8* data;
   };
   std::vector<Op> ops;
@@ -1506,7 +1506,7 @@ void PagesAt(const Tracker& t, u64 id, std::size_t first, std::size_t end,
             slot[page - first] = built++;
           ops.push_back(Op{page, true, {}, data});
         },
-        [&](u32 page, const UndoLog::Granules& mask, const u8* packed) {
+        [&](u32 page, const Granules& mask, const u8* packed) {
           if (page < first || page >= end)
             return;
           if (slot[page - first] == SIZE_MAX)
@@ -1563,7 +1563,7 @@ void ApplyWholePreImage(const Tracker& t, u32 page, u8* dst, const u8* src)
 }
 
 // Applies packed granules `mask` from `packed` to `dst` (and optionally `dst2`) respecting masks.
-void ApplyPackedDelta(const Tracker& t, u32 page, const UndoLog::Granules& mask, const u8* packed,
+void ApplyPackedDelta(const Tracker& t, u32 page, const Granules& mask, const u8* packed,
                       u8* dst, u8* dst2)
 {
   const std::size_t step = std::min(GRANULE, t.page_size);
@@ -1697,7 +1697,7 @@ bool Arm(const void* owner, const std::vector<Area>& areas, const std::vector<Vi
   }
   t.page_count = pages;
   t.granules_per_page = std::max<std::size_t>(1, t.page_size / GRANULE);
-  t.all_granules = UndoLog::Granules::First(t.granules_per_page);
+  t.all_granules = Granules::First(t.granules_per_page);
   t.areas = areas;
   if (!BuildViews(t, views, &t.views))
   {
@@ -1814,7 +1814,7 @@ bool SetTrackedRegions(const void* owner, const std::vector<PhysRange>& include)
   t.page_tracked.assign(pages, 0);
   t.page_full_granules.assign(pages, 0);
   t.page_partial.assign(pages, 0);
-  t.page_granules.assign(pages, UndoLog::Granules{});
+  t.page_granules.assign(pages, Granules{});
   t.page_partial_begin.assign(pages, 0);
   t.page_partial_end.assign(pages, 0);
 
@@ -2014,7 +2014,7 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
             ApplyWholePreImage(t, page, dst, data);
           }
         },
-        [&](u32 page, const UndoLog::Granules& mask, const u8* packed) {
+        [&](u32 page, const Granules& mask, const u8* packed) {
           if (t.region_filtered && !t.page_tracked[page])
             return;
           if (want_report(page))
