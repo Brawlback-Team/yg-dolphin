@@ -168,12 +168,11 @@ TEST(CssReload, ReloadsOnceEveryPlayerHasClosedTheirResults)
 {
   Timeline run;
   PlayMatch(run);
-  const s64 armed = 100;
-  // Presses too early (the match end is still playing) do not count.
-  run.Frame(105, RESULTS, CLOSE);
-  s64 n = 106;
-  for (; n < armed + CR::ARM_GUARD + 3; ++n)
-    run.Frame(n, RESULTS);
+  // Presses too early (the match end is still playing) do not count, though they would be enough to
+  // bring up both panels and close them.
+  s64 n = 105;
+  for (; n < 100 + CR::ARM_GUARD; ++n)
+    run.Frame(n, RESULTS, n < 111 && n % 2 == 1 ? CLOSE : NONE);
   n = OpenResults(run, n);
   // Seat 0 closes with START; seat 1 pages with A.
   run.Frame(n++, RESULTS, Seat(0, CR::WIRE_START));
