@@ -452,16 +452,21 @@ void AppendPhysRange(std::vector<PhysRange>* out, const VirtRange& vr)
 }
 }  // namespace
 
+int RollbackSwitch(const char* variable, u32 Orca::Profile::*setting)
+{
+  if (const char* v = std::getenv(variable); v && *v)
+    return std::atoi(v);
+  const Orca::Profile* const profile = Orca::ActiveProfile();
+  return profile ? static_cast<int>(profile->*setting) : 0;
+}
+
 bool GameplayOnlyEnabled()
 {
-  static const bool enabled = [] {
-    if (const char* v = std::getenv("YG_GAMEPLAY_ONLY"); v && v[0] == '1')
-      return true;
-    if (const char* p = std::getenv("YG_GAMEPLAY_REGIONS"); p && *p)
-      return true;
-    return false;
+  static const bool own_regions = [] {
+    const char* p = std::getenv("YG_GAMEPLAY_REGIONS");
+    return p && *p;
   }();
-  return enabled;
+  return own_regions || RollbackSwitch("YG_GAMEPLAY_ONLY", &Orca::Profile::gameplay_only) == 1;
 }
 
 std::string GameplayKeyPart()
@@ -782,11 +787,7 @@ void Write(u8* p, u8 value)
 
 int Mode()
 {
-  static const int mode = [] {
-    const char* v = std::getenv("YG_SKIP_GUEST_RENDER");
-    return (v && *v) ? std::atoi(v) : 0;
-  }();
-  return mode;
+  return RollbackSwitch("YG_SKIP_GUEST_RENDER", &Orca::Profile::skip_guest_render);
 }
 
 bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checksum,

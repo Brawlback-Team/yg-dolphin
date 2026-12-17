@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "Core/Orca/Profile.h"
 #include "Core/Rollback/FileLoadHold.h"
 
 namespace Core
@@ -37,7 +38,11 @@ struct ResolvedGameplayRegions
   u64 total_bytes = 0;
 };
 
-// True when YG_GAMEPLAY_ONLY=1 (or YG_GAMEPLAY_REGIONS is set).
+// A rollback mode's value: the environment variable when it is set ("0" turns the mode off), else
+// the running game's profile.
+int RollbackSwitch(const char* variable, u32 Orca::Profile::*setting);
+
+// GameplayOnly in the profile or YG_GAMEPLAY_ONLY is 1 (or YG_GAMEPLAY_REGIONS is set).
 bool GameplayOnlyEnabled();
 
 // For the session compatibility key: empty when gameplay-only snapshots are off, else the hash of
@@ -96,7 +101,7 @@ void FlushGameplayTrace();
 // Clears g_gfSceneRoot's layer draw bits, shadow bit, and EFB copy slots before skipped re-run
 // passes, leaving nw4r::ef updates intact, and restores them at the next loop top before any
 // save or load observes them.
-// YG_SKIP_GUEST_RENDER: 0 = off (default), 1 = intermediate re-runs only, 2 = all re-run passes.
+// SkipGuestRender in the profile or YG_SKIP_GUEST_RENDER: 0 = off (default), 1 = intermediate re-runs only, 2 = all re-run passes.
 namespace GuestRenderSkip
 {
 int Mode();

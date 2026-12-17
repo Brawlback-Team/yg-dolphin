@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -25,11 +26,24 @@
 #include "Core/Orca/Session/Online.h"
 #include "Core/Orca/UX/GamePatches.h"
 #include "Core/Orca/UX/UX.h"
+#include "Core/Rollback/GameplayRegions.h"
 
 namespace
 {
 const std::string SYS =
     (std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys/").string();
+
+void SetEnv(const char* name, const std::string& value)
+{
+#ifdef _WIN32
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty())
+    unsetenv(name);
+  else
+    setenv(name, value.c_str(), 1);
+#endif
+}
 
 class OrcaPPlus321 : public testing::Test
 {
@@ -88,6 +102,40 @@ TEST_F(OrcaPPlus321, ReleasePinsAndForcedMachine)
   Config::AddLayer(Orca::GenerateConfigLoader(*next));
   EXPECT_TRUE(Config::Get(Config::MAIN_WII_SD_CARD));
   EXPECT_FALSE(Config::Get(Config::MAIN_ALLOW_SD_WRITES));
+}
+
+TEST_F(OrcaPPlus321, RollbackModesComeFromTheProfileUnlessTheEnvironmentSays)
+{
+  const auto modes = [] {
+    return std::tuple(Rollback::GameplayOnlyEnabled(), Rollback::GuestRenderSkip::Mode());
+  };
+  constexpr std::array VARIABLES{"YG_GAMEPLAY_ONLY", "YG_SKIP_GUEST_RENDER"};
+  std::array<std::string, 2> before;
+  for (std::size_t i = 0; i < VARIABLES.size(); ++i)
+  {
+    before[i] = Orca::GetEnv(VARIABLES[i]);
+    SetEnv(VARIABLES[i], "");
+  }
+  Orca::SetActiveProfile(std::nullopt);
+  EXPECT_EQ(modes(), std::tuple(false, 0));
+  Orca::SetActiveProfile(old);  // 3.2 says nothing about them
+  EXPECT_EQ(modes(), std::tuple(false, 0));
+  Orca::SetActiveProfile(next);
+  EXPECT_EQ(modes(), std::tuple(true, 1));
+  const std::string key = Rollback::GameplayKeyPart();
+  EXPECT_TRUE(key.starts_with("|gameplay=")) << key;
+  EXPECT_FALSE(key.starts_with("|gameplay=-")) << key;
+  for (const char* variable : VARIABLES)
+    SetEnv(variable, "0");
+  EXPECT_EQ(modes(), std::tuple(false, 0));
+  EXPECT_EQ(Rollback::GameplayKeyPart(), "");
+  Orca::SetActiveProfile(old);
+  for (const char* variable : VARIABLES)
+    SetEnv(variable, "1");
+  EXPECT_EQ(modes(), std::tuple(true, 1));
+  for (std::size_t i = 0; i < VARIABLES.size(); ++i)
+    SetEnv(VARIABLES[i], before[i]);
+  Orca::SetActiveProfile(std::nullopt);
 }
 
 TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)
