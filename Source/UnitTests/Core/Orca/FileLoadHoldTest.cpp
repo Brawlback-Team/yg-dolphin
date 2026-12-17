@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -7,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <picojson.h>
 
+#include "Common/FileUtil.h"
 #include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/GameplayRegions.h"
 
@@ -14,44 +16,30 @@ using namespace Rollback::FileLoadHold;
 
 namespace
 {
-// The block in Data/Sys/Rollback/brawl-gameplay.json.
-constexpr const char* BRAWL_BLOCK = R"({
-  "manager": "0x8059FFF4",
-  "thread_flags": "0x98",
-  "thread_may_run": "0x20",
-  "pool": "0x10",
-  "pool_in_use": "0x4",
-  "pool_in_use_words": "0x4",
-  "pool_requests": "0x8",
-  "slots": 128,
-  "request_size": "0xA4",
-  "request_ready": "0x18",
-  "request_done": "0x17",
-  "request_done_bit": "0x20",
-  "request_path": "0x24",
-  "path_max": "0x7F",
-  "wait_for_retrace": "0x801E892C"
-})";
-
-picojson::value Parse(const std::string& text)
+// The "file_load_hold" block of the shipped Data/Sys/Rollback/brawl-gameplay.json.
+picojson::value BrawlBlock()
 {
-  picojson::value v;
-  EXPECT_TRUE(picojson::parse(v, text).empty());
+  const std::filesystem::path sys =
+      std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys";
+  std::string text;
+  EXPECT_TRUE(File::ReadFileToString((sys / "Rollback/brawl-gameplay.json").string(), text));
+  picojson::value set;
+  EXPECT_TRUE(picojson::parse(set, text).empty());
+  return set.get("file_load_hold");
+}
+
+picojson::value WithField(const std::string& key, const std::string& value)
+{
+  picojson::value v = BrawlBlock();
+  v.get<picojson::object>()[key] = picojson::value(value);
   return v;
 }
 
-std::string WithField(const std::string& key, const std::string& value)
+picojson::value WithoutField(const std::string& key)
 {
-  picojson::value v = Parse(BRAWL_BLOCK);
-  v.get<picojson::object>()[key] = picojson::value(value);
-  return v.serialize();
-}
-
-std::string WithoutField(const std::string& key)
-{
-  picojson::value v = Parse(BRAWL_BLOCK);
+  picojson::value v = BrawlBlock();
   v.get<picojson::object>().erase(key);
-  return v.serialize();
+  return v;
 }
 
 // Big-endian guest memory, one byte per address.
@@ -98,7 +86,7 @@ FakeRam PoolWithRequests()
 
 std::optional<std::vector<u32>> Pending(const FakeRam& ram)
 {
-  const Layout layout = *ParseLayout(Parse(BRAWL_BLOCK));
+  const Layout layout = *ParseLayout(BrawlBlock());
   return PendingRequests(
       layout, [&](u32 a) { return ram.Read32(a); }, [&](u32 a) { return ram.Read8(a); });
 }
@@ -106,7 +94,7 @@ std::optional<std::vector<u32>> Pending(const FakeRam& ram)
 
 TEST(FileLoadHold, ParsesBrawlBlock)
 {
-  const auto layout = ParseLayout(Parse(BRAWL_BLOCK));
+  const auto layout = ParseLayout(BrawlBlock());
   ASSERT_TRUE(layout);
   EXPECT_EQ(layout->manager, 0x8059FFF4u);
   EXPECT_EQ(layout->thread_flags, 0x98u);
@@ -120,15 +108,15 @@ TEST(FileLoadHold, ParsesBrawlBlock)
 
 TEST(FileLoadHold, RefusesIncompleteOrWrongBlock)
 {
-  EXPECT_FALSE(ParseLayout(Parse("[]")));
-  EXPECT_FALSE(ParseLayout(Parse(WithoutField("wait_for_retrace"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithoutField("request_done_bit"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithField("manager", "0x1000"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithField("wait_for_retrace", "0x90000000"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithField("thread_may_run", "0x100"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithField("thread_may_run", "0"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithField("slots", "0"))));
-  EXPECT_FALSE(ParseLayout(Parse(WithField("request_size", "twelve"))));
+  EXPECT_FALSE(ParseLayout(picojson::value(picojson::array{})));
+  EXPECT_FALSE(ParseLayout(WithoutField("wait_for_retrace")));
+  EXPECT_FALSE(ParseLayout(WithoutField("request_done_bit")));
+  EXPECT_FALSE(ParseLayout(WithField("manager", "0x1000")));
+  EXPECT_FALSE(ParseLayout(WithField("wait_for_retrace", "0x90000000")));
+  EXPECT_FALSE(ParseLayout(WithField("thread_may_run", "0x100")));
+  EXPECT_FALSE(ParseLayout(WithField("thread_may_run", "0")));
+  EXPECT_FALSE(ParseLayout(WithField("slots", "0")));
+  EXPECT_FALSE(ParseLayout(WithField("request_size", "twelve")));
 }
 
 TEST(FileLoadHold, NoPoolMeansNotKnown)
@@ -263,12 +251,7 @@ constexpr u32 HEAD = 0x805A0678, TAIL = 0x805A067C, ALARM = 0x805BF420, THREAD =
 
 Layout::Wake BrawlWake()
 {
-  picojson::value v = Parse(BRAWL_BLOCK);
-  v.get<picojson::object>()["wake"] = Parse(R"({"queue_head": "0x805A0678",
-    "queue_tail": "0x805A067C", "alarm": "0x805BF420", "thread": "0x805BF4E8",
-    "alarm_tag": "0x4", "alarm_fire": "0x8", "alarm_prev": "0x10", "alarm_next": "0x14",
-    "system_time_bias": "0x800030D8"})");
-  const auto layout = ParseLayout(v);
+  const auto layout = ParseLayout(BrawlBlock());
   EXPECT_TRUE(layout && layout->wake);
   return layout && layout->wake ? *layout->wake : Layout::Wake{};
 }
