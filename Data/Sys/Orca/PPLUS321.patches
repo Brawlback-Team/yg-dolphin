@@ -422,3 +422,45 @@ end
 806F2688 9803005D 3CA5805B    # addis r5, r5, 0x805B
 806F268C 3AD60001 88057479    # lbz   r0, 0x7479(r5) (the port's R setting)
 806F2690 3A94005C 4BE83498    # b     0x80575B28
+
+# A new menu song after a match (Rollback/CssReload.h). The character select that follows the results is an
+# image of the earlier one, so its song went on from where it was and its random numbers repeated.
+# CssReload writes 1 to the request word after a reload; the next muSelCharTask::processDefault
+# stops the song and makes the call the character select itself makes when it opens (initProc, 0x80683930):
+# Project+ then draws a song from its menu list, still loaded on the character select. Original words
+# read in Project+ 3.2.1's RAM on the character select.
+806F7E00 B0A60624 3D80806F    # lis    r12, 0x806F
+806F7E04 5463043E 800C7E80    # lwz    r0, 0x7E80(r12) (the request)
+806F7E08 38800001 2C000000    # cmpwi  r0, 0
+806F7E0C 4B95ACB5 4082000C    # bne    +0xC
+806F7E10 3BBD0001 9421FFE0    # stwu   r1, -0x20(r1) (processDefault's first word)
+806F7E14 7C1DE000 4BF8F8C4    # b      0x806876D8 (back)
+806F7E18 4180FFC0 38000000    # li     r0, 0
+806F7E1C 80010024 900C7E80    # stw    r0, 0x7E80(r12) (done once)
+806F7E20 83E1001C 9421FFF0    # stwu   r1, -0x10(r1)
+806F7E24 83C10018 7C0802A6    # mflr   r0
+806F7E28 83A10014 90010014    # stw    r0, 0x14(r1)
+806F7E2C 83810010 90610008    # stw    r3, 0x8(r1) (muSelCharTask)
+806F7E30 7C0803A6 3C60805A    # lis    r3, 0x805A
+806F7E34 38210020 806301D0    # lwz    r3, 0x1D0(r3) (sndSystem)
+806F7E38 4E800020 38800000    # li     r4, 0
+806F7E3C 9421FFD0 4B97C149    # bl     0x80073F84 (stopBGM)
+806F7E40 7C0802A6 3C60805A    # lis    r3, 0x805A
+806F7E44 90010034 806301D8    # lwz    r3, 0x1D8(r3) (sndBgmRateSystem)
+806F7E48 39610030 3880002A    # li     r4, 0x2A (the menu)
+806F7E4C 4BCF94D5 38A00000    # li     r5, 0
+806F7E50 3C608071 38C00000    # li     r6, 0 (a random song of the list)
+806F7E54 8003A7C8 4B980F59    # bl     0x80078DAC (as initProc at 0x80683930)
+806F7E58 2C000000 80610008    # lwz    r3, 0x8(r1)
+806F7E5C 41820014 80010014    # lwz    r0, 0x14(r1)
+806F7E60 38000000 7C0803A6    # mtlr   r0
+806F7E64 3C608071 38210010    # addi   r1, r1, 0x10
+806F7E68 9003A7CC 9421FFE0    # stwu   r1, -0x20(r1)
+806F7E6C 480000F4 4BF8F86C    # b      0x806876D8
+
+806F7E80 83A40004 00000000    # the request, on a cache line of its own
+806F7E84 38630420 38630420    # (guard)
+
+806876D4 9421FFE0 4807072C    # b      0x806F7E00 (muSelCharTask::processDefault)
+806876D8 7C0802A6 7C0802A6    # (guard)
+806876DC 3C80805A 3C80805A    # (guard)

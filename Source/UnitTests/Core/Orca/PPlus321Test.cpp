@@ -218,9 +218,17 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
   ASSERT_TRUE(File::ReadFileToString(SYS + "Orca/PPLUS32.patches", a));
   ASSERT_TRUE(File::ReadFileToString(SYS + "Orca/PPLUS321.patches", b));
   const auto original = Orca::UX::ParseGamePatches(a, &error);
-  const auto updated = Orca::UX::ParseGamePatches(b, &error);
+  auto updated = Orca::UX::ParseGamePatches(b, &error);
   ASSERT_TRUE(original) << error;
   ASSERT_TRUE(updated) << error;
+  // PPLUS321 adds the new menu song after a match: its code (28 words), its request word and the
+  // hook in muSelCharTask::processDefault, with their guards.
+  const auto menu_song = [](const Orca::UX::GamePatch& p) {
+    return p.original.has_value() && ((p.address >= 0x806F7E00 && p.address < 0x806F7E70) ||
+                                      (p.address >= 0x806F7E80 && p.address < 0x806F7E88) ||
+                                      (p.address >= 0x806876D4 && p.address < 0x806876E0));
+  };
+  ASSERT_EQ(std::erase_if(*updated, menu_song), 33u);
   // PPLUS321 adds two groups at the end: pads read on the main thread (16 words) and Project+'s
   // light press made to work there (10 words).
   ASSERT_EQ(original->size() + 26, updated->size());
