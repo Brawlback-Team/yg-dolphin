@@ -155,6 +155,16 @@ TEST(OrcaHeldDelay, TheEnvironmentTakesOneToSixFrames)
   SetEnv("ORCA_DELAY", before);
 }
 
+TEST_F(OrcaPPlus321, TheSdImageMayLieInAnotherFolder)
+{
+  const std::string before = Orca::GetEnv("ORCA_SD_IMAGE");
+  SetEnv("ORCA_SD_IMAGE", "");
+  EXPECT_EQ(Orca::LauncherSdImage(*next, "C:/P+/Launcher/Launcher.dol"), "C:/P+/Launcher/sd.raw");
+  SetEnv("ORCA_SD_IMAGE", "D:/P+/Wii/card.raw");
+  EXPECT_EQ(Orca::LauncherSdImage(*next, "C:/P+/Launcher/Launcher.dol"), "D:/P+/Wii/card.raw");
+  SetEnv("ORCA_SD_IMAGE", before);
+}
+
 TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)
 {
   for (const auto* profile : {&*old, &*next})
