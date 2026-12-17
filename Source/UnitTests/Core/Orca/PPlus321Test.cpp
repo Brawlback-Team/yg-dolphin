@@ -82,6 +82,8 @@ TEST_F(OrcaPPlus321, ReleasePinsAndForcedMachine)
   EXPECT_EQ(next->frame_hook, 0x80017504u);
   EXPECT_EQ(next->frame_hook_word, 0x90170100u);
   EXPECT_EQ(next->boot_nand_frame, 600u);
+  EXPECT_EQ(next->min_delay, 4u);
+  EXPECT_EQ(old->min_delay, 1u);
   Config::AddLayer(Orca::GenerateConfigLoader(*next));
   EXPECT_TRUE(Config::Get(Config::MAIN_WII_SD_CARD));
   EXPECT_FALSE(Config::Get(Config::MAIN_ALLOW_SD_WRITES));

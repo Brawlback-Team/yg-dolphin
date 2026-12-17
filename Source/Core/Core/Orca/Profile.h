@@ -47,6 +47,9 @@ struct Profile
   std::string title;
   // The disc's revision (for a launcher profile, that of the disc the launcher boots).
   u16 revision = 0;
+  // The lowest input delay, in frames (1-6), an online session picks from ping (Rollback/OnlineMatch.h
+  // HeldDelay). A delay the player chose may be lower.
+  u32 min_delay = 1;
   std::optional<u32> frame_hook;
   // Instruction word expected at frame_hook. A disc profile checks it before installing the hook; a
   // launcher profile installs the hook at boot (the game isn't in RAM yet) and ignores every pass

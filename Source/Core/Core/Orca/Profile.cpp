@@ -887,6 +887,10 @@ std::optional<Profile> LoadProfileFrom(const std::string& sys_directory, const s
         return fail(fmt::format("{} is not a number", value));
       if (key == "Revision")
         profile_revision = static_cast<u16>(number);
+      else if (key == "MinDelay" && (number < 1 || number > 6))
+        return fail("MinDelay must be 1 to 6 frames");
+      else if (key == "MinDelay")
+        profile.min_delay = number;
       else if (key == "FrameHook")
         profile.frame_hook = number;
       else if (key == "FrameHookWord")
