@@ -10,9 +10,9 @@
 // press, while the peers are known to be in step) and loads it again after the match, at a frame
 // set by confirmed inputs: RELOAD_DELAY frames after every plugged player has closed their results
 // panel as Project+ lets them (START, or paging past the last page with A, back with B, once two
-// presses have brought the panels up), counting presses from
-// ARM_GUARD frames after the match ended. The results screen in between runs unchecked. Nothing crosses the wire,
-// and replays and joiners re-derive the same reloads from the same inputs.
+// presses have brought the panels up), counting presses from ARM_GUARD frames after the match
+// ended. The results screen in between runs unchecked. Nothing crosses the wire, and replays and
+// joiners re-derive the same reloads from the same inputs.
 //
 // Step below is the pure decision. Reloader runs it on a machine: RingPort (SessionPort.cpp) calls
 // it at each SetPads, the one point every timeline passes (live session, rollback re-runs, a

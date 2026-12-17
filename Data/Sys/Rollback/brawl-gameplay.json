@@ -2,6 +2,8 @@
   "name": "brawl-gameplay",
   "notes": [
     "Gameplay memory region set for Brawl / Project+ in-match CoW snapshots.",
+    "Taken from Brawl Online's region set gp-v29 by Sarah Ohlin, with our own additions:",
+    "https://github.com/sarahkittyy/brawlonline.net, GPL-2.0-or-later.",
     "Heaps are resolved by name from g_HeapInfos (0x80494958); rel_data adds loaded REL",
     "data/bss sections from the OS module list (0x800030C8). 'add' lists static [addr, size, label]",
     "ranges; 'remove' and 'exclude' punch holes for non-gameplay or callback-owned state.",

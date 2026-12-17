@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// The region set format, its JSON reader and the code that finds the game's heaps, module sections
+// and sound memory are adapted from Brawl Online by Sarah Ohlin (GPL-2.0-or-later):
+// https://github.com/sarahkittyy/brawlonline.net, core/src/Rollback/GameplayRollback.cpp
+
 #include "Core/Rollback/GameplayRegions.h"
 
 #include <algorithm>
