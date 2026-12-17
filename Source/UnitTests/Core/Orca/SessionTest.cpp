@@ -1308,6 +1308,28 @@ TEST(OrcaSession, OnlyTheLastRerunFrameIsNotIntermediate)
   }
 }
 
+TEST(OrcaSession, ARollbackOfOneFrameIsNotIntermediate)
+{
+  // Inputs one frame late: most rollbacks re-run a single frame, which is the one shown.
+  Config config;
+  config.max_delay = config.input_delay;
+  Match match(config, config.input_delay + 1, 0);
+  match.Play(600);
+  int single = 0;
+  for (const Player* p : {match.a.get(), match.b.get()})
+  {
+    const auto& runs = p->game.m_runs;
+    for (size_t i = 1; i + 1 < runs.size(); ++i)
+    {
+      if (!runs[i].first || runs[i - 1].first || runs[i + 1].first)
+        continue;
+      ++single;
+      EXPECT_FALSE(runs[i].second) << "run " << i;
+    }
+  }
+  EXPECT_GT(single, 10);
+}
+
 TEST(OrcaSession, LatencyBeyondTheWindowStalls)
 {
   Config config;
