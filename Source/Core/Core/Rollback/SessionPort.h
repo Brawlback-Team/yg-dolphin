@@ -20,6 +20,7 @@
 #include "Core/Orca/Session/Session.h"
 #include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Rollback.h"
+#include "Core/Rollback/SoundLedger.h"
 #include "InputCommon/GCPadStatus.h"
 
 namespace Core
@@ -77,6 +78,9 @@ public:
   // The port of the running session, or null.
   static RingPort* Active();
 
+  // The sounds the session's frames started.
+  SoundLedger& Sounds() { return m_sounds; }
+
   // True when frame `frame`'s RAM checksum is not compared: after a match until the CSS reload.
   bool Unchecked(int frame) const;
   // True when a drop-in keyframe must wait: a match ended and its CSS reload hasn't run yet.
@@ -101,6 +105,8 @@ private:
   // Reloads each machine's own CSS image after a match (Brawl/P+ with gameplay-only snapshots);
   // null when off.
   std::unique_ptr<CssReload::Reloader> m_css_reload;
+  SoundLedger m_sounds;
+  bool m_sound_hooks_set = false;
   // The block maps of the newest checksummed frames. The snapshot itself is gone by the time a
   // peer's checksum shows a desync, so each map is made with its checksum.
   std::map<int, std::vector<u16>> m_block_maps;

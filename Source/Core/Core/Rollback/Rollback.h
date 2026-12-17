@@ -47,6 +47,8 @@ bool HoldsSound();
 // True when another re-run pass follows this re-run (so this frame's picture is never shown).
 bool IsResimIntermediate();
 void SetResimIntermediate(bool intermediate);
+// The last snapshot loaded was gameplay-only: the game's sound system was left as it was.
+bool LoadedGameplayOnly();
 
 // Holds InSnapshotDoState() true for its lifetime.
 class SnapshotScope
