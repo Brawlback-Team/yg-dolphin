@@ -6361,7 +6361,6 @@ TEST(OrcaHeldDelay, DelayAutoPicksFromPing)
   EXPECT_EQ(held.Start(Orca::Online::ChosenDelay(), {}), 3);
 }
 
-// A delay the player set ("delay N") wins over the pick, at the start or mid-match.
 TEST(OrcaHeldDelay, APickNeverGoesBelowTheProfilesMinimum)
 {
   using Rollback::OnlineMatch::HeldDelay;
@@ -6383,6 +6382,7 @@ TEST(OrcaHeldDelay, APickNeverGoesBelowTheProfilesMinimum)
   EXPECT_EQ(held.Delay(2), 2);
 }
 
+// A delay the player set ("delay N") wins over the pick, at the start or mid-match.
 TEST(OrcaHeldDelay, AnExplicitChoiceWins)
 {
   using Rollback::OnlineMatch::HeldDelay;
