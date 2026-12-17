@@ -50,7 +50,6 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
     {
       // From here on the match may use gameplay-only snapshots: no image until the next reload.
       tracker.phase = Phase::InMatch;
-      tracker.in_step = false;
     }
     else if (facts.on_css && tracker.in_step && new_start &&
              (tracker.last_capture < 0 || n >= tracker.last_capture + CAPTURE_GAP))
