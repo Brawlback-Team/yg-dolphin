@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -10,6 +11,7 @@
 #include "Common/CommonTypes.h"
 #include "Core/Orca/Session/Events.h"
 #include "Core/Orca/UX/Controllers.h"
+#include "InputCommon/GCAdapter.h"
 #include "InputCommon/GCPadStatus.h"
 
 // The local player's controller, read from the YouGame desktop app. The app's helper reads
@@ -17,6 +19,10 @@
 // ($YOUGAME_BRIDGE/controllers/events), or writes them on Orca's stdin (the stdio bridge,
 // Orca/Bridge.h). A background thread keeps the newest snapshot in a one-slot cache; the CPU thread
 // reads it once per frame and never waits on the network or the pipe.
+//
+// Without the app, Dolphin reads a GameCube adapter itself (Orca/Sandbox.h AdapterAllowed), and its
+// reports stand in for the snapshots: same mapping, focus and text entry rules. No rumble and no
+// input-age stats there.
 //
 // The session records the pad returned here, so rollback replays the recorded input rather than
 // reading again.
@@ -51,6 +57,8 @@ void StartControllerStreamFromStdio();
 // For tests: start the stream against an explicit bridge.
 void StartControllerStream(const std::string& bridge, const std::string& token);
 void StopControllerStream();
+// For tests: stands in for GCAdapter::LatestReport. Empty puts it back.
+void SetAdapterReportSource(std::function<std::optional<GCAdapter::Report>()> source);
 // The newest snapshot's pad, ignoring window focus (tests and tools).
 std::optional<GCPadStatus> LatestPad();
 // The newest snapshot, every controller in it, ignoring window focus, and how long ago it came in

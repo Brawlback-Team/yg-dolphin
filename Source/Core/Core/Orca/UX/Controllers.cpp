@@ -402,6 +402,42 @@ GCPadStatus MapAdapterPort(const AdapterPort& port)
   return pad;
 }
 
+std::optional<Snapshot> AdapterReports::Read(std::span<const u8> report)
+{
+  if (report.size() != 1 + 9 * m_origins.size())
+  {
+    Forget();
+    return std::nullopt;
+  }
+  Snapshot snapshot;
+  // One clock: the report's age is the snapshot's (ChooseLocalPad's `age_ms`).
+  snapshot.sent_at = snapshot.received_at = 1;
+  snapshot.owned = true;
+  for (size_t i = 0; i < m_origins.size(); ++i)
+  {
+    const std::span<const u8> wire = report.subspan(1 + 9 * i, 9);
+    AdapterPort port;
+    port.port = port.seat = static_cast<int>(i);
+    port.connected = (wire[0] & 0x30) != 0;
+    if (port.connected)
+    {
+      port.wireless = (wire[0] & 0x10) == 0;
+      port.buttons = static_cast<u16>(wire[1] | (wire[2] & 0x0F) << 8);
+      std::copy_n(wire.begin() + 3, port.axes.size(), port.axes.begin());
+      std::copy_n(wire.begin() + 7, port.triggers.size(), port.triggers.begin());
+      if (!m_origins[i])
+        std::copy_n(wire.begin() + 3, 6, m_origins[i].emplace().begin());
+      port.origin = *m_origins[i];
+    }
+    else
+    {
+      m_origins[i].reset();
+    }
+    snapshot.ports.push_back(port);
+  }
+  return snapshot;
+}
+
 GCPadStatus MapStandardPad(const StandardPad& pad)
 {
   GCPadStatus status;

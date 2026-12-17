@@ -55,6 +55,8 @@
 #include "Core/Orca/UX/OverlayKey.h"
 #include "Core/Orca/UX/YgOrbDraw.h"
 #include "Core/Rollback/Rollback.h"
+#include "InputCommon/ControlReference/ControlReference.h"
+#include "InputCommon/GCAdapter.h"
 #include "InputCommon/GCPadStatus.h"
 #include "VideoCommon/OnScreenDisplay.h"
 #include "VideoCommon/FrameDumper.h"
@@ -3436,6 +3438,107 @@ TEST(OrcaUXNameTags, NothingOutsideTheCharacterSelectOrWhenItDoesNotLookRight)
   }
 }
 
+namespace
+{
+// An adapter report: byte 0, then each port's 9 bytes.
+std::array<u8, 37> AdapterReport(std::array<std::array<u8, 9>, 4> ports)
+{
+  std::array<u8, 37> report{0x21};
+  for (size_t i = 0; i < ports.size(); ++i)
+    std::copy(ports[i].begin(), ports[i].end(), report.begin() + 1 + 9 * i);
+  return report;
+}
+constexpr std::array<u8, 9> EMPTY_PORT{};
+}  // namespace
+
+TEST(OrcaUXAdapterReports, EveryPortWorksAndTheFirstConnectedOneIsTheLocalPad)
+{
+  const std::array<u8, 9> neutral{0x10, 0, 0, 128, 128, 128, 128, 0, 0};
+  for (int port = 0; port < 4; ++port)
+  {
+    AdapterReports reports;
+    std::array<std::array<u8, 9>, 4> ports{};
+    ports[port] = neutral;
+    ASSERT_TRUE(reports.Read(AdapterReport(ports)));
+    ports[port] = {0x10, 0xA5, 0x0A, 10, 250, 60, 200, 30, 240};
+    const auto choice = ChooseLocalPad(*reports.Read(AdapterReport(ports)), 1);
+    ASSERT_TRUE(choice) << port;
+    EXPECT_EQ(choice->source, PadSource::Adapter);
+    EXPECT_EQ(choice->index, port);
+    EXPECT_FALSE(choice->neutral);
+    GCPadStatus expected = ReferenceDecode(ports[port]);
+    expected.isConnected = true;
+    ExpectSame(choice->pad, expected);
+  }
+  AdapterReports reports;
+  EXPECT_EQ(
+      ChooseLocalPad(*reports.Read(AdapterReport({EMPTY_PORT, EMPTY_PORT, neutral, neutral})), 1)
+          ->index,
+      2);
+  // No controller on the adapter: Dolphin's own mapping.
+  EXPECT_FALSE(ChooseLocalPad(*reports.Read(AdapterReport({})), 1));
+  EXPECT_FALSE(reports.Read(std::array<u8, 5>{}));
+}
+
+TEST(OrcaUXAdapterReports, TheFirstReportAfterPluggingInIsNeutral)
+{
+  AdapterReports reports;
+  const auto read = [&](std::array<u8, 9> port) {
+    return ChooseLocalPad(*reports.Read(AdapterReport({port, EMPTY_PORT, EMPTY_PORT, EMPTY_PORT})),
+                          1);
+  };
+  const std::array<u8, 9> off_centre{0x10, 0, 0, 135, 120, 131, 125, 20, 25};
+  ExpectSame(read(off_centre)->pad, NeutralPad());
+  // 50 to the right of that stick's own centre; the triggers' rest values don't count.
+  const auto moved = read({0x10, 0, 0, 185, 120, 131, 125, 120, 25});
+  EXPECT_EQ(moved->pad.stickX, 178);
+  EXPECT_EQ(moved->pad.stickY, 128);
+  EXPECT_EQ(moved->pad.triggerLeft, 100);
+  EXPECT_EQ(moved->pad.triggerRight, 0);
+  // Another controller in the same port has its own centre, also after the adapter was away.
+  EXPECT_FALSE(read(EMPTY_PORT));
+  const std::array<u8, 9> other{0x10, 0, 0, 122, 133, 128, 128, 5, 5};
+  ExpectSame(read(other)->pad, NeutralPad());
+  reports.Forget();
+  ExpectSame(read(off_centre)->pad, NeutralPad());
+}
+
+TEST(OrcaUXAdapterReports, LocalPadReadsDolphinsAdapterWithoutTheApp)
+{
+  StopControllerStream();
+  const bool gate = ControlReference::GetInputGate();
+  std::optional<GCAdapter::Report> report = GCAdapter::Report{
+      AdapterReport({EMPTY_PORT, {0x10, 0, 0, 128, 128, 128, 128, 0, 0}, EMPTY_PORT, EMPTY_PORT}),
+      1};
+  SetAdapterReportSource([&] { return report; });
+  ControlReference::SetInputGate(true);
+  ASSERT_TRUE(LocalPad());
+  report->data[1 + 9 + 1] = 0x01;
+  ASSERT_TRUE(LocalPad(true));
+  EXPECT_EQ(LocalPad()->button, PAD_BUTTON_A);
+  ASSERT_TRUE(LastLocalDevice());
+  EXPECT_EQ(LastLocalDevice()->source, PadSource::Adapter);
+  EXPECT_EQ(LastLocalDevice()->index, 1);
+  // Another window in front: nothing pressed.
+  ControlReference::SetInputGate(false);
+  ExpectSame(*LocalPad(), NeutralPad());
+  ControlReference::SetInputGate(true);
+  // The adapter stopped answering with A held: nothing pressed, then no adapter at all.
+  report->age_ms = STALE_MS + 1;
+  ExpectSame(*LocalPad(), NeutralPad());
+  report.reset();
+  EXPECT_FALSE(LocalPad(true));
+  EXPECT_FALSE(LastLocalDevice());
+  // Under the app only its snapshots count, even before the first.
+  report = GCAdapter::Report{AdapterReport({std::array<u8, 9>{0x10, 1, 0, 128, 128, 128, 128, 0, 0},
+                                            EMPTY_PORT, EMPTY_PORT, EMPTY_PORT}),
+                             1};
+  StartControllerStreamFromStdio();
+  EXPECT_FALSE(LocalPad());
+  StopControllerStream();
+  SetAdapterReportSource({});
+  ControlReference::SetInputGate(gate);
+}
 
 #ifndef _WIN32
 namespace

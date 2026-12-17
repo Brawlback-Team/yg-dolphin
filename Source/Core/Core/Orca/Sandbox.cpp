@@ -614,9 +614,15 @@ bool PackJailed()
 #endif
 }
 
-bool AdapterAllowed(bool session)
+bool AdapterAllowed(bool session, bool app)
 {
-  return !session;
+  return !session || !app;
+}
+
+bool UnderApp()
+{
+  return !GetEnv("YOUGAME_STDIO").empty() || !GetEnv("YOUGAME_BRIDGE").empty() ||
+         !GetEnv("YOUGAME_TOKEN").empty() || Jailed();
 }
 
 Os ThisOs()

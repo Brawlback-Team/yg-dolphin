@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,6 +101,20 @@ struct LocalChoice
 // own input mapping instead of a stuck neutral pad. `age_ms` is measured on this machine's steady
 // clock, so staleness never compares two processes' wall clocks.
 std::optional<LocalChoice> ChooseLocalPad(const Snapshot& snapshot, double age_ms);
+// Dolphin's own adapter reports (GCAdapter::LatestReport) as the app's snapshots, for a session
+// without the app. Each port's neutral position is its first report after a controller is plugged
+// in, as on a GameCube. Ports are seats in order, so ChooseLocalPad takes the first connected one.
+class AdapterReports
+{
+public:
+  // `report`: byte 0, then 9 bytes a port. nullopt (and every port forgotten) for another size.
+  std::optional<Snapshot> Read(std::span<const u8> report);
+  // The adapter is gone: the next report's controllers are newly plugged in.
+  void Forget() { m_origins = {}; }
+
+private:
+  std::array<std::optional<std::array<u8, 6>>, 4> m_origins;
+};
 constexpr int MAX_LOCAL = 2;
 // One seat uses the legacy chooser. Multiple seats use explicit assignments only; an empty
 // choice means connected neutral input, never fallback to another device or Dolphin's pad.
