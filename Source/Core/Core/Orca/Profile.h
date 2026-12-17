@@ -294,6 +294,10 @@ std::string HashFile(const std::string& path, const std::atomic<bool>* stop = nu
 // image. The app opens the disc before every run but never reads it, so a crash report needs this.
 std::string DiscOpenProblem(const std::string& disc_path);
 
+// The SD image a launcher profile boots with: ORCA_SD_IMAGE (a full path), else the profile's file
+// next to the launcher. Either way the boot checks it against the profile's hash.
+std::string LauncherSdImage(const Profile& profile, const std::string& executable_path);
+
 // A launcher profile's boot checks: the disc must match, and a worker verifies the loader and SD
 // image. Cache misses wait for verification; hits can boot offline while the full audit runs.
 // Sets sd_image_path and boot_audit. Online start must await the audit; failures retain the old

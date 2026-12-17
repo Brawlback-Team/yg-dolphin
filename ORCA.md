@@ -121,6 +121,7 @@ game) is seat 0, controller port 1; a friend's seat is its room slot.
 | `ORCA_ROOM` | Room code (6-12 of `a-z0-9`). Default: the app's invite, else a new code. |
 | `ORCA_JOIN` | `1`: join the friend's game in that room. |
 | `ORCA_NAME` | Name shown in the room. |
+| `ORCA_SD_IMAGE` | Full path of a launcher profile's SD card image, checked against the profile's hash. Default: next to the launcher. |
 | `ORCA_DELAY` | This player's input delay without the app, `1` to `6` frames. Default: picked from ping ([Input delay](#input-delay)). |
 | `ORCA_PROFILE` | A launcher profile (below), e.g. `PPLUS32`. |
 | `ORCA_DIRECT` | `0`: no direct links, the relay only. Default on. |
