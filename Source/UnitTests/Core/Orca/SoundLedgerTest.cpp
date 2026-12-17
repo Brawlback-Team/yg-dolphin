@@ -179,13 +179,34 @@ TEST(OrcaSoundLedger, AWholeMachineLoadLeavesNothingToReuseOrStop)
   EXPECT_EQ(game.playing.size(), 2u);
 }
 
-TEST(OrcaSoundLedger, ClearForgetsStopsToo)
+// A number waiting to be stopped may belong to another sound after either.
+TEST(OrcaSoundLedger, ClearAndAWholeMachineLoadForgetStopsToo)
 {
-  SoundLedger ledger{8};
-  ledger.BeginFrame(10);
-  ledger.Started(CHARGE, 0x100);
-  ledger.BeginFrame(10);
-  ledger.BeginFrame(11);
-  ledger.Clear();
-  EXPECT_EQ(ledger.TakeStop(), std::nullopt);
+  for (const bool clear : {true, false})
+  {
+    SoundLedger ledger{8};
+    ledger.BeginFrame(10);
+    ledger.Started(CHARGE, 0x100);
+    ledger.BeginFrame(10);
+    ledger.BeginFrame(11);
+    if (clear)
+      ledger.Clear();
+    else
+      ledger.SoundRewound(10);
+    EXPECT_EQ(ledger.TakeStop(), std::nullopt) << clear;
+  }
+}
+
+TEST(OrcaSoundLedger, AFrameNoLoadCanReachIsForgotten)
+{
+  Game game;
+  for (int frame = 10; frame < 20; ++frame)
+  {
+    game.Begin(frame);
+    if (frame == 10)
+      game.Play(HIT);
+  }
+  game.Begin(10);
+  game.Play(HIT);
+  EXPECT_EQ(game.ledger.Reused(), 0);
 }
