@@ -101,7 +101,8 @@ void FlushGameplayTrace();
 // Clears g_gfSceneRoot's layer draw bits, shadow bit, and EFB copy slots before skipped re-run
 // passes, leaving nw4r::ef updates intact, and restores them at the next loop top before any
 // save or load observes them.
-// SkipGuestRender in the profile or YG_SKIP_GUEST_RENDER: 0 = off (default), 1 = intermediate re-runs only, 2 = all re-run passes.
+// SkipGuestRender in the profile or YG_SKIP_GUEST_RENDER: 0 = off, 1 = intermediate re-runs only,
+// 2 = all re-run passes.
 namespace GuestRenderSkip
 {
 int Mode();
