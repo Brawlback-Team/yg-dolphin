@@ -400,3 +400,25 @@ end
 80028B54 3C00804A 38210010    # addi   r1, r1, 0x10
 80028B58 3460EBE0 4E800020    # blr
 800171CC 48013045 48011959    # bl     0x80028B24 (was bl gfPadSystem::updateSystem)
+
+# Project+'s light press, with the pads read on the main thread. Project+ hooks updateLow's copy of
+# the L and R analog values (0x80029700 and 0x80029708 branch to its code at 0x80575AE0 and
+# 0x80575B18): at 45 or more it sets the digital L or R bit, unless that port's trigger is set to
+# shield (setting 3). It finds the setting at -0x26B0 from the pad's read buffer (r6), which is on
+# updateLow's stack: an address in the port's settings at 0x805B7480 (12 bytes a port) only on the
+# pad thread's stack. Read on the main thread (the group above), it reads the main stack instead,
+# and every light press past 45 turns into a full one. In its place, a cave reads the setting from
+# the port's own row: r6 is r1 + 8 + 12 x port all through updateLow's loop (0x80029654), so
+# r6 - r1 + 0x805B7478 is the setting on any thread. The cave is sora_scene's free space
+# (Games/Brawl/FreeSpace.h). This is the one group that writes into Project+'s own code, and like
+# the others it lands only where every word is still the original.
+80575AEC 8806D950 4817CB88    # lbz r0, -0x26B0(r6) -> b 0x806F2674 (L: the cave)
+806F2674 7C63A82E 7CA13050    # subf  r5, r1, r6 (8 + 12 x port)
+806F2678 2C030000 3CA5805B    # addis r5, r5, 0x805B
+806F267C 41820010 88057478    # lbz   r0, 0x7478(r5) (the port's L setting, 0x805B7480 + 12 x port)
+806F2680 8803005D 4BE83470    # b     0x80575AF0
+80575B24 8806D951 4817CB60    # lbz r0, -0x26AF(r6) -> b 0x806F2684 (R: the cave)
+806F2684 54000776 7CA13050    # subf  r5, r1, r6
+806F2688 9803005D 3CA5805B    # addis r5, r5, 0x805B
+806F268C 3AD60001 88057479    # lbz   r0, 0x7479(r5) (the port's R setting)
+806F2690 3A94005C 4BE83498    # b     0x80575B28
