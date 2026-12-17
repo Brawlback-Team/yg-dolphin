@@ -717,6 +717,8 @@ u64 GameplayStateHash(Core::System& system)
   return XXH3_64bits(words, sizeof(words));
 }
 
+// Adapted from Brawl Online's ResimHide by Sarah Ohlin (GPL-2.0-or-later):
+// https://github.com/sarahkittyy/brawlonline.net, core/src/Rollback/GameplaySession.cpp
 namespace GuestRenderSkip
 {
 namespace
