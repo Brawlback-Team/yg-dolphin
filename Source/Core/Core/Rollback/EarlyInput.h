@@ -13,6 +13,9 @@
 // pad came from and what its filters did, and Peek gives what the next frame read would return.
 // Dolphin's own devices are polled only at the frame read, so a pad from them is never peeked.
 //
+// The idea comes from Brawl Online's input suggestions, which credit Arte's "subframe rollback" and
+// Slippi (https://github.com/sarahkittyy/brawlonline.net). The code here is our own.
+//
 //   YG_INPUT_SUGGEST=0   send none (those received are still used)
 namespace Rollback::EarlyInput
 {
