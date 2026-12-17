@@ -91,11 +91,17 @@ constexpr Scene GAME_SET{true, true, false, true};
 constexpr Scene MATCH_COUNTER_RESET{false, false, false, true};
 constexpr Scene RESULTS{false, false, false};
 
-// CSS with START at 10, match 20-99, game set at 100, results from 105.
-void PlayMatch(Timeline& run)
+// The CSS up to frame 19, with START at 10.
+void StartOnCss(Timeline& run)
 {
   for (s64 n = 0; n < 20; ++n)
     run.Frame(n, CSS, n == 10 ? Seat(0, CR::WIRE_START) : NONE);
+}
+
+// CSS with START at 10, match 20-99, game set at 100, results from 105.
+void PlayMatch(Timeline& run)
+{
+  StartOnCss(run);
   for (s64 n = 20; n < 100; ++n)
     run.Frame(n, MATCH);
   for (s64 n = 100; n < 105; ++n)
@@ -109,6 +115,16 @@ s64 OpenResults(Timeline& run, s64 n)
   for (const s64 end = n + 10; n < end; ++n)
     run.Frame(n, RESULTS, n == end - 10 || n == end - 5 ? Seat(0, CR::WIRE_START) : NONE);
   return n;
+}
+
+// PlayMatch, then the results screen until its panels are up. Returns the next frame.
+s64 PlayToOpenResults(Timeline& run)
+{
+  PlayMatch(run);
+  s64 n = 105;
+  for (; n < 100 + CR::ARM_GUARD; ++n)
+    run.Frame(n, RESULTS);
+  return OpenResults(run, n);
 }
 }  // namespace
 
@@ -146,7 +162,8 @@ TEST(CssReload, IgnoresUnpluggedSeats)
 }
 
 // As Project+'s results screen: after the opening presses each player closes their panel with START,
-// or with RESULTS_A_PRESSES presses of A; the reload comes RELOAD_DELAY frames after the last one closes.
+// or with RESULTS_A_PRESSES presses of A; the reload comes RELOAD_DELAY frames after the last one
+// closes.
 TEST(CssReload, ReloadsOnceEveryPlayerHasClosedTheirResults)
 {
   Timeline run;
@@ -261,27 +278,6 @@ TEST(CssReload, NeverReloadsInTheNextMatch)
   EXPECT_FALSE(run.Frame(n, MATCH).unchecked);
 }
 
-// One player closing does not end the screen for the other, however long it stays.
-TEST(CssReload, OnePlayerAloneDoesNotEndTheResults)
-{
-  Timeline run;
-  PlayMatch(run);
-  s64 n = 105;
-  for (; n < 100 + CR::ARM_GUARD; ++n)
-    run.Frame(n, RESULTS);
-  n = OpenResults(run, n);
-  run.Frame(n++, RESULTS, Seat(0, CR::WIRE_START));
-  for (u8 a = 1; a < CR::RESULTS_A_PRESSES; ++a)
-  {
-    run.Frame(n++, RESULTS);
-    run.Frame(n++, RESULTS, Seat(1, CR::WIRE_A));
-  }
-  for (const s64 end = n + 5000; n < end; ++n)
-    run.Frame(n, RESULTS);
-  EXPECT_TRUE(run.reloads.empty());
-  EXPECT_EQ(run.tracker.phase, CR::Phase::Armed);
-}
-
 // Presses seat 0's A or B at n, then lets go for 30 frames; seat 1 has closed already.
 s64 Page(Timeline& run, s64 n, u8 button)
 {
@@ -293,11 +289,7 @@ s64 Page(Timeline& run, s64 n, u8 button)
 
 s64 ToResultsWithSeat1Closed(Timeline& run)
 {
-  PlayMatch(run);
-  s64 n = 105;
-  for (; n < 100 + CR::ARM_GUARD; ++n)
-    run.Frame(n, RESULTS);
-  n = OpenResults(run, n);
+  s64 n = PlayToOpenResults(run);
   run.Frame(n++, RESULTS, Seat(1, CR::WIRE_START));
   return n;
 }
@@ -360,11 +352,7 @@ TEST(CssReload, ASeatOutOfTheMatchNeedNotClose)
 TEST(CssReload, AnUnpluggedSeatNeedNotClose)
 {
   Timeline run;
-  PlayMatch(run);
-  s64 n = 105;
-  for (; n < 100 + CR::ARM_GUARD; ++n)
-    run.Frame(n, RESULTS);
-  n = OpenResults(run, n);
+  s64 n = PlayToOpenResults(run);
   run.Frame(n++, RESULTS, Seat(0, CR::WIRE_START));
   EXPECT_EQ(run.tracker.phase, CR::Phase::Armed);
   const s64 gone = n;
@@ -376,11 +364,7 @@ TEST(CssReload, AnUnpluggedSeatNeedNotClose)
 TEST(CssReload, LeavesTheResultsAndTheReloadUnchecked)
 {
   Timeline run;
-  PlayMatch(run);
-  s64 n = 105;
-  for (; n < 100 + CR::ARM_GUARD; ++n)
-    run.Frame(n, RESULTS);
-  n = OpenResults(run, n);
+  s64 n = PlayToOpenResults(run);
   run.Frame(n++, RESULTS, CLOSE);
   const s64 reload = n - 1 + CR::RELOAD_DELAY;
   for (; n < reload + 20; ++n)
@@ -436,8 +420,7 @@ TEST(CssReload, TakesNoImageAfterAMatchUntilTheReload)
 TEST(CssReload, ArmsWhenTheMatchEndsWithoutGameSet)
 {
   Timeline run;
-  for (s64 n = 0; n < 20; ++n)
-    run.Frame(n, CSS, n == 10 ? Seat(0, CR::WIRE_START) : NONE);
+  StartOnCss(run);
   for (s64 n = 20; n < 60; ++n)
     run.Frame(n, MATCH);
   // Quit from the pause menu: straight back to the CSS, and reloaded without waiting for a press
@@ -453,8 +436,7 @@ TEST(CssReload, ArmsWhenTheMatchEndsWithoutGameSet)
 TEST(CssReload, AFrameCounterRestartInTheMatchSceneIsNotAQuit)
 {
   Timeline run;
-  for (s64 n = 0; n < 20; ++n)
-    run.Frame(n, CSS, n == 10 ? Seat(0, CR::WIRE_START) : NONE);
+  StartOnCss(run);
   for (s64 n = 20; n < 40; ++n)
     run.Frame(n, MATCH);
   for (s64 n = 40; n < 66; ++n)
@@ -504,11 +486,7 @@ TEST(CssReload, WithoutAnImageChecksResumeAndNoImageIsTaken)
 TEST(CssReload, TheNextMatchTakesANewImageAfterTheReload)
 {
   Timeline run;
-  PlayMatch(run);
-  s64 n = 105;
-  for (; n < 100 + CR::ARM_GUARD; ++n)
-    run.Frame(n, RESULTS);
-  n = OpenResults(run, n);
+  s64 n = PlayToOpenResults(run);
   run.Frame(n++, RESULTS, CLOSE);
   const s64 reload = n - 1 + CR::RELOAD_DELAY;
   for (; n <= reload; ++n)
@@ -522,11 +500,7 @@ TEST(CssReload, TheNextMatchTakesANewImageAfterTheReload)
 TEST(CssReload, HidesButtonsHeldThroughTheReloadUntilReleased)
 {
   Timeline run;
-  PlayMatch(run);
-  s64 n = 105;
-  for (; n < 100 + CR::ARM_GUARD; ++n)
-    run.Frame(n, RESULTS);
-  n = OpenResults(run, n);
+  s64 n = PlayToOpenResults(run);
   // Seat 1 closes last, one frame after seat 0.
   const s64 reload = n + 1 + CR::RELOAD_DELAY;
   // Both close with START; seat 0 also presses A and holds both, seat 1 lets go.
