@@ -1255,6 +1255,26 @@ then took 13 ms more off both (the sampling boundary to the present call: 48.8 t
 keeps 6-7 ms of that; with 4-7 frame rollbacks it keeps none, and the picture is as steady as
 before.
 
+### Early input
+
+A frame's input is read and sent once a frame, so a press made just after that read waits up to a frame
+before it leaves. Early input tells the other players about a change when it happens
+(`Session/PadSampler.h`, `Rollback/EarlyInput.h`):
+
+- A thread reads the local pad about 1000 times a second. When it changed, it sends a 17-byte
+  suggestion over the direct link: the frame the next input is for, a running number and the pad. At
+  most one every 6 ms, once, and never through the relay.
+- The receiver uses a suggestion only to guess frames whose real input isn't in yet, instead of
+  repeating the last one. The real input still follows, always wins, and rolls back a wrong guess as
+  before. So a suggestion that is lost, late or made up can cost its sender's frames a rollback, but
+  never changes what the players agree on.
+- Suggestions come from the app's controllers, the GameCube adapter read without the app, and nothing
+  else: Dolphin's own devices are polled only at the frame read. Only the first local player sends them.
+- They are dropped for frames already received or too far ahead, when out of order, and for seats the
+  link didn't name. A build without them drops the message as malformed.
+- `YG_INPUT_SUGGEST=0` sends none. The `Online match` log line counts those sent and received, and the
+  frames they guessed right (helped) or wrong (hurt) where repeating the last input did the opposite.
+
 ### Presentation (host only)
 
 - **Immediate XFB.** The VI field that would scan a copy out starts up to a frame after it. It can't

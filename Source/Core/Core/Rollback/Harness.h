@@ -10,6 +10,8 @@
 //                           <from> <to> <port 1-4> <buttons/axes...>            hold
 //                           mash <from> <to> <port> <period> <buttons/axes...>  3 of every period
 //                           fuzz <from> <to> <port> <seed>      pseudo-random, new every 8 frames
+//                         YG_FUZZ_CLOCK=1 (online only): fuzz changes every 133 ms of real time
+//                         instead, so mostly between frames, as a player's hands do.
 //                         @<scene> before a rule counts from/to from entering that scene;
 //                         @<scene>:<n> applies only on the n-th entry (1 is the first).
 //                         Buttons A B X Y Z L R START UP DOWN LEFT RIGHT; axes SX= SY= CX= CY=
@@ -64,6 +66,9 @@ namespace Rollback::Harness
 {
 bool Active();
 std::optional<GCPadStatus> InputOverride(int port);
+// With YG_FUZZ_CLOCK: the port's fuzz input at this moment, nullopt unless its last read was one.
+// Any thread.
+std::optional<GCPadStatus> PeekClockInput(int port);
 // Isolated command harness only: replace the per-port script from stdin; empty resets it.
 bool SetInputScriptForTest(const std::string& path);
 // Tells the harness a session rolled back to the start of `frame` at this boundary.
