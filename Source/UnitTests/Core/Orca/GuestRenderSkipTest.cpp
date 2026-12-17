@@ -37,16 +37,22 @@ TEST(GuestRenderSkip, ASnapshotNeverHoldsTheClearedDrawBits)
   constexpr u32 game_byte = root + 0x10;
   memory.Write_U32(0x80000000 | root, 0x0059FF80);
   memory.Write_U8(0x80, draw_flag);
+  // Two layers copy their picture to slots 2 and 3.
+  constexpr u32 copies = root + 0x4F8;
+  memory.Write_U32(0x01020103, copies);
   ASSERT_TRUE(Rollback::Cow::ArmForSystem(system, &memory));
 
   const u64 snapshot = Rollback::Cow::Snapshot();
   Rollback::GuestRenderSkip::Suppress(system);
   EXPECT_EQ(memory.Read_U8(draw_flag), 0);
+  EXPECT_EQ(memory.Read_U32(copies), 0x01FF01FFu);
   memory.Write_U8(1, game_byte);
   // Brawl changes another bit of the same byte (0x8000E590) while the draw bit is cleared.
   memory.Write_U8(0x40, draw_flag);
+  memory.Write_U8(5, copies + 1);  // and gives the first layer another slot
   Rollback::GuestRenderSkip::Restore(system);
   EXPECT_EQ(memory.Read_U8(draw_flag), 0xC0);
+  EXPECT_EQ(memory.Read_U32(copies), 0x01050103u);
 
   // A rollback to the start of the skipped frame, when the layer was on.
   ASSERT_TRUE(Rollback::Cow::Restore(snapshot, [](u32, u32, const u8*, const u8*) {}));
