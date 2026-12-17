@@ -767,15 +767,16 @@ constexpr std::chrono::seconds RANKED_STALL_LIMIT{15};
 // Set over: holding B this long on the results screen leaves the room.
 constexpr std::chrono::milliseconds SET_OVER_HOLD{1500};
 
-// The player's own input delay: the page's "delay N" (with "caps delay"). nullopt when the page
-// set none, or sent "delay auto": the session picks it from ping (HeldDelay). Never the session's
-// adaptive delay: players want a delay that never moves with the link; lag shows as rollbacks or
-// stalls.
+// The player's own input delay: the page's "delay N" (with "caps delay"), or ORCA_DELAY without a
+// page. nullopt when neither set one, or the page sent "delay auto": the session picks it from ping
+// (HeldDelay). Never the session's adaptive delay: players want a delay that never moves with the
+// link; lag shows as rollbacks or stalls.
 std::optional<int> PlayerDelay()
 {
   if (Orca::Status::Cap("delay"))
     return Orca::Online::ChosenDelay();
-  return std::nullopt;
+  static const std::optional<int> from_environment = Orca::Online::DelayFromEnvironment();
+  return from_environment;
 }
 
 // ---- Test knobs (UX/Probe.h TestKnobsAllowed) ----

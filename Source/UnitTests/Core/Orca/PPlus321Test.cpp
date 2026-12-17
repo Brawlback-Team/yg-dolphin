@@ -28,6 +28,18 @@ namespace
 const std::string SYS =
     (std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys/").string();
 
+void SetEnv(const char* name, const std::string& value)
+{
+#ifdef _WIN32
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty())
+    unsetenv(name);
+  else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
 class OrcaPPlus321 : public testing::Test
 {
 protected:
@@ -108,6 +120,21 @@ TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)
     wrong.disc = "RSBP01";
     EXPECT_TRUE(Orca::UX::BrawlGame::Identify(&wrong).id.empty());
   }
+}
+
+TEST(OrcaHeldDelay, TheEnvironmentTakesOneToSixFrames)
+{
+  const std::string before = Orca::GetEnv("ORCA_DELAY");
+  for (const char* value : {"", "0", "7", "auto", "1 ", "12", "-1"})
+  {
+    SetEnv("ORCA_DELAY", value);
+    EXPECT_EQ(Orca::Online::DelayFromEnvironment(), std::nullopt) << value;
+  }
+  SetEnv("ORCA_DELAY", "1");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 1);
+  SetEnv("ORCA_DELAY", "6");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 6);
+  SetEnv("ORCA_DELAY", before);
 }
 
 TEST_F(OrcaPPlus321, CompatibilityKeysSeparateReleasesAndPreserve320)
