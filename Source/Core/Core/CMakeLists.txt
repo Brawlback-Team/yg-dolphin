@@ -595,6 +595,8 @@ add_library(core
   Orca/Session/Online.cpp
   Orca/Session/Online.h
   Orca/Session/PadCodec.h
+  Orca/Session/PadSampler.cpp
+  Orca/Session/PadSampler.h
   Orca/Session/Session.cpp
   Orca/Session/Session.h
   Orca/Session/YouGameRoom.cpp
