@@ -140,6 +140,21 @@ TEST_F(OrcaPPlus321, RollbackModesComeFromTheProfileUnlessTheEnvironmentSays)
   Orca::SetActiveProfile(std::nullopt);
 }
 
+TEST(OrcaHeldDelay, TheEnvironmentTakesOneToSixFrames)
+{
+  const std::string before = Orca::GetEnv("ORCA_DELAY");
+  for (const char* value : {"", "0", "7", "auto", "1 ", "12", "-1"})
+  {
+    SetEnv("ORCA_DELAY", value);
+    EXPECT_EQ(Orca::Online::DelayFromEnvironment(), std::nullopt) << value;
+  }
+  SetEnv("ORCA_DELAY", "1");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 1);
+  SetEnv("ORCA_DELAY", "6");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 6);
+  SetEnv("ORCA_DELAY", before);
+}
+
 TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)
 {
   for (const auto* profile : {&*old, &*next})

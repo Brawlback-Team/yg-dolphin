@@ -541,6 +541,14 @@ std::optional<int> ChosenDelay()
   return s_chosen_delay;
 }
 
+std::optional<int> DelayFromEnvironment()
+{
+  const std::string value = Env("ORCA_DELAY");
+  if (value.size() != 1 || value[0] < '1' || value[0] > '6')
+    return std::nullopt;
+  return value[0] - '0';
+}
+
 std::optional<bool> Joining()
 {
   const auto room = Room();
