@@ -5,14 +5,18 @@
 // out.
 
 #include <algorithm>
+#include <filesystem>
 #include <initializer_list>
 #include <string>
 #include <utility>
 
 #include <gtest/gtest.h>
+#include <picojson.h>
 
 #include "Common/CommonTypes.h"
+#include "Common/FileUtil.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Orca/UX/GamePatches.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/System.h"
 
@@ -90,6 +94,31 @@ TEST_F(GameplayRegions, TheStateHashSeesEveryPartOfTheMatch)
     Write(address, 0);
   }
   EXPECT_EQ(Rollback::GameplayStateHash(m_system), before);
+}
+
+// A match uses these snapshots only when the set's "require_words" are in RAM. If the shipped patch
+// wrote anything else there, they would never turn on, and nothing would say so.
+TEST_F(GameplayRegions, TheShippedPatchWritesTheWordsTheSetRequires)
+{
+  const auto sys = std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys";
+  std::string text;
+  ASSERT_TRUE(File::ReadFileToString((sys / "Orca/PPLUS321.patches").string(), text));
+  std::string error;
+  const auto patches = Orca::UX::ParseGamePatches(text, &error);
+  ASSERT_TRUE(patches) << error;
+  ASSERT_TRUE(File::ReadFileToString((sys / "Rollback/brawl-gameplay.json").string(), text));
+  picojson::value set;
+  ASSERT_TRUE(picojson::parse(set, text).empty());
+  const auto& words = set.get("require_words").get<picojson::array>();
+  ASSERT_FALSE(words.empty());
+  for (const picojson::value& word : words)
+  {
+    const std::string& address = word.get(0).get<std::string>();
+    const auto patch = std::ranges::find(*patches, std::stoul(address, nullptr, 16),
+                                         &Orca::UX::GamePatch::address);
+    ASSERT_NE(patch, patches->end()) << address;
+    EXPECT_EQ(patch->value, std::stoul(word.get(1).get<std::string>(), nullptr, 16)) << address;
+  }
 }
 
 TEST_F(GameplayRegions, TheHomeMenuIsRewoundWithItsFileRequestAndHeap)

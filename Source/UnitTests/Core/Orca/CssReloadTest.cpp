@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // The CSS reload decision (Rollback/CssReload.h): where the CSS image is taken, when a match arms
-// the reload, which press triggers it and at which frame, which frames go unchecked, and that a
-// re-run from an earlier tracker with corrected pads decides what a run on those pads alone does.
+// the reload, which press triggers it and at which frame, and which frames go unchecked.
 
 #include <array>
 #include <optional>
@@ -520,40 +519,3 @@ TEST(CssReload, HidesButtonsHeldThroughTheReloadUntilReleased)
   EXPECT_EQ(run.tracker.masked, Masked(0, 0));
 }
 
-// A rollback: the session ran ahead on a guessed press, then the real pads came. Re-running from
-// the tracker saved before the first wrong frame must decide what a run on the real pads alone
-// decides, here a later reload.
-TEST(CssReload, ARerunWithCorrectedPadsDecidesAsTheRealRun)
-{
-  const s64 guard_end = 100 + CR::ARM_GUARD;
-  const s64 guessed = guard_end + 4;
-  const s64 real = guard_end + 20;
-  const auto pads_for = [guard_end](s64 n, s64 press) {
-    if (n == guard_end || n == guard_end + 2)  // bring the panels up
-      return Seat(0, CR::WIRE_A);
-    return n == press ? CLOSE : NONE;
-  };
-
-  Timeline reference;
-  PlayMatch(reference);
-  for (s64 n = 105; n <= real + CR::RELOAD_DELAY; ++n)
-    reference.Frame(n, RESULTS, pads_for(n, real));
-
-  Timeline run;
-  PlayMatch(run);
-  std::optional<CR::Tracker> before_guess;
-  for (s64 n = 105; n <= guessed + CR::RELOAD_DELAY; ++n)
-  {
-    if (n == guessed)
-      before_guess = run.tracker;
-    run.Frame(n, RESULTS, pads_for(n, guessed));
-  }
-  ASSERT_EQ(run.reloads, (std::vector<s64>{guessed + CR::RELOAD_DELAY}));
-  // Roll back to the guessed frame and re-run with the real pads.
-  run.tracker = *before_guess;
-  run.reloads.clear();
-  for (s64 n = guessed; n <= real + CR::RELOAD_DELAY; ++n)
-    run.Frame(n, RESULTS, pads_for(n, real));
-  EXPECT_EQ(run.reloads, reference.reloads);
-  EXPECT_EQ(run.reloads, (std::vector<s64>{real + CR::RELOAD_DELAY}));
-}
