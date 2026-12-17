@@ -9,7 +9,10 @@
 #include <gtest/gtest.h>
 
 #include "Common/CommonTypes.h"
+#include "Common/ScopeGuard.h"
+#include "Core/HW/Memmap.h"
 #include "Core/Rollback/GameplayRegions.h"
+#include "Core/System.h"
 #include "InputCommon/GCPadStatus.h"
 
 using Rollback::DirectPads::HostDecodePadSlot;
@@ -94,4 +97,43 @@ TEST(OrcaDirectPads, UnpluggedPadReportsAnErrorAndNoLightPress)
   const auto slot = Decode(pad, PAD_TRIGGER_R);
   EXPECT_EQ(slot[0x38], 0xFF);
   EXPECT_EQ(slot[3] & PAD_TRIGGER_R, 0);
+}
+
+TEST(OrcaDirectPads, TheMatchReadsThesePadsNotTheGamesOwn)
+{
+  auto& system = Core::System::GetInstance();
+  auto& memory = system.GetMemory();
+  const bool was_wii = system.IsWii();
+  system.SetIsWii(false);
+  memory.Init();
+  Common::ScopeGuard clean_up([&] {
+    Rollback::DirectPads::Clear();
+    memory.Shutdown();
+    system.SetIsWii(was_wii);
+  });
+  constexpr u32 slot = 0x005BAD00;
+  constexpr u32 other = 0x11223344;
+
+  // Project+'s light-press hook on L, with L set to grab on port 1 and to shield on port 2.
+  memory.Write_U32(0x48000000, 0x00029700);
+  memory.Write_U8(4, 0x005B7480);
+  memory.Write_U8(3, 0x005B7480 + 0xC);
+  std::array<GCPadStatus, 4> pads{Neutral(), Neutral(), Neutral(), Neutral()};
+  pads[0].button = PAD_BUTTON_A;
+  pads[0].triggerLeft = pads[1].triggerLeft = 100;
+  Rollback::DirectPads::ApplyAtLoopTop(system, pads);
+  const u32 pressed = memory.Read_U32(slot);
+  EXPECT_EQ(pressed, static_cast<u32>(PAD_BUTTON_A | PAD_TRIGGER_L));
+  EXPECT_EQ(memory.Read_U32(slot + 0x40), 0u);
+
+  // The game's pad thread ran in between.
+  memory.Write_U32(other, slot);
+  Rollback::DirectPads::OnPadThreadUpdated(system);
+  EXPECT_EQ(memory.Read_U32(slot), pressed);
+
+  // Outside a session the game's own read stands.
+  Rollback::DirectPads::Clear();
+  memory.Write_U32(other, slot);
+  Rollback::DirectPads::OnPadThreadUpdated(system);
+  EXPECT_EQ(memory.Read_U32(slot), other);
 }
