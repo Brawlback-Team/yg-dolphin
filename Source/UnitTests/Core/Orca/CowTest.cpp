@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Common/CPUDetect.h"
 #include "Common/CommonTypes.h"
 #include "Common/MemArena.h"
 #include "Common/ScopeGuard.h"
@@ -731,6 +732,18 @@ TEST(OrcaCow, TrackedRegionRestoresMatchFullCopiesParallel)
 TEST(OrcaCow, LiveUnchangedWordIsChecked)
 {
   LiveUnchangedWordIsChecked();
+}
+
+// CPUs without AVX2 compare and copy pages with other code (SSE2).
+TEST(OrcaCow, WithoutAVX2)
+{
+  if (!cpu_info.bAVX2)
+    GTEST_SKIP() << "the other tests already run without AVX2 here";
+  cpu_info.bAVX2 = false;
+  Common::ScopeGuard avx2_on([] { cpu_info.bAVX2 = true; });
+  WriteFaultsRestoreAndChecksum(true);
+  FilteredRestoresMatchFullCopies(false, false);
+  FilteredRestoresMatchFullCopies(true, false);
 }
 
 TEST(OrcaCow, WriteFaultsRestoreAndChecksum)
