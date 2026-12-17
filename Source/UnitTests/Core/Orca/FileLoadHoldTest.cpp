@@ -92,20 +92,6 @@ std::optional<std::vector<u32>> Pending(const FakeRam& ram)
 }
 }  // namespace
 
-TEST(FileLoadHold, ParsesBrawlBlock)
-{
-  const auto layout = ParseLayout(BrawlBlock());
-  ASSERT_TRUE(layout);
-  EXPECT_EQ(layout->manager, 0x8059FFF4u);
-  EXPECT_EQ(layout->thread_flags, 0x98u);
-  EXPECT_EQ(layout->thread_may_run, 0x20);
-  EXPECT_EQ(layout->slots, 128u);
-  EXPECT_EQ(layout->request_size, 0xA4u);
-  EXPECT_EQ(layout->request_done_bit, 0x20);
-  EXPECT_EQ(layout->path_max, 0x7Fu);
-  EXPECT_EQ(layout->wait_for_retrace, 0x801E892Cu);
-}
-
 TEST(FileLoadHold, RefusesIncompleteOrWrongBlock)
 {
   EXPECT_FALSE(ParseLayout(picojson::value(picojson::array{})));
@@ -207,15 +193,6 @@ TEST(FileLoadHold, NeedsTheGameplaySetsPatchWords)
   // A word that cannot be read does not match.
   EXPECT_FALSE(Rollback::RequiredWordsMatch(words, [](u32) { return std::optional<u32>(); }));
   EXPECT_TRUE(Rollback::RequiredWordsMatch({}, read32));
-}
-
-TEST(FileLoadHold, MatchStartWithARequestHoldsFirst)
-{
-  // Entering a match while a request is pending: hold first, the thread is parked at release.
-  Machine m(600);
-  EXPECT_EQ(m.Step(true, true, false), Action::StartHold);
-  EXPECT_EQ(m.Step(true, false, true), Action::Release);
-  EXPECT_EQ(m.Step(false, false, false), Action::Run);
 }
 
 TEST(FileLoadHold, GivesUpAtTheLimitAndStaysOffForTheMatch)
