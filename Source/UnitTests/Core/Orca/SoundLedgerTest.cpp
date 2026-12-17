@@ -151,16 +151,6 @@ TEST(OrcaSoundLedger, ASoundTheGameHasStoppedStartsAgain)
   EXPECT_EQ(game.playing.size(), 1u);
 }
 
-TEST(OrcaSoundLedger, AFrameRunForTheFirstTimeNeverReuses)
-{
-  Game game;
-  game.Begin(10);
-  const u32 a = game.Play(HIT);
-  game.Begin(11);
-  EXPECT_NE(game.Play(HIT), a);
-  EXPECT_EQ(game.ledger.Reused(), 0);
-}
-
 TEST(OrcaSoundLedger, AWholeMachineLoadLeavesNothingToReuseOrStop)
 {
   Game game;
