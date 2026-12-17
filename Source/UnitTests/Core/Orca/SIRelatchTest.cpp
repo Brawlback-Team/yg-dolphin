@@ -22,6 +22,7 @@ constexpr u32 IN_HI_0 = BASE | 0x04;
 constexpr u32 STATUS = BASE | 0x38;
 constexpr u32 RDST0 = 0x20000000;
 constexpr u32 RDST1 = 0x00200000;
+constexpr u32 ERRLATCH = 0x40000000;
 
 class FakePad final : public ISIDevice
 {
@@ -95,4 +96,14 @@ TEST_F(SIRelatch, LeavesAnEmptyChannelNotReady)
 {
   m_si.RelatchInputs();
   EXPECT_EQ(Read(STATUS) & RDST1, 0u);
+}
+
+// The hook's pads replace the buffer, but not the error an earlier transfer left for the game.
+TEST_F(SIRelatch, KeepsALatchedError)
+{
+  m_mmio.Write<u32>(m_system, IN_HI_0, ERRLATCH);
+  m_pad->buttons = 0x01008080;
+  m_si.RelatchInputs();
+  EXPECT_EQ(Read(IN_HI_0), ERRLATCH | 0x01008080u);
+  m_mmio.Write<u32>(m_system, IN_HI_0, 0);
 }
