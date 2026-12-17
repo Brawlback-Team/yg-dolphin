@@ -1154,6 +1154,9 @@ rooms, 2v2) picks it from ping (`Rollback/OnlineMatch.h` `HeldDelay`):
 - **At the start**, from the median of this player's recent round trips to the room server: an
   input goes up to the server and down to the opponent, about one of this player's round trips when
   both links are alike. No round trip measured: a fixed 3 (`DEFAULT_DELAY`).
+- **The game's minimum**: a profile's `MinDelay` (`Data/Sys/Orca`) is the lowest pick, also with no
+  round trip measured. Project+ 3.2.1 has 4, about a console's lag on a CRT; a round trip up to
+  about 190 ms between the players stays at 4.
 - **Once**, as soon as the session knows both players' medians (the opponent's comes in its session
   packets within the first frames; in 2v2 the slowest friend's): half of each, or half a shorter
   direct link's round trip (`LinkOneWayMs`). Only in the session's first 5 seconds

@@ -65,6 +65,9 @@ struct Profile
   // environment variables YG_GAMEPLAY_ONLY and YG_SKIP_GUEST_RENDER win over them.
   u32 gameplay_only = 0;
   u32 skip_guest_render = 0;
+  // The lowest input delay, in frames (1-6), an online session picks from ping (Rollback/OnlineMatch.h
+  // HeldDelay). A delay the player chose may be lower.
+  u32 min_delay = 1;
   // Game code a loader rewrites that Orca keeps running as the game's own (KeepGameCode lines):
   // every instruction fetch at `address` (MMU::TryReadInstruction, used by the JITs and
   // interpreters) gets `game` while memory there holds `loader`. Memory itself keeps the loader's

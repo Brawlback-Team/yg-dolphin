@@ -117,7 +117,9 @@ class HeldDelay
 {
 public:
   // A new session; returns the delay it starts at. `chosen`: the player's own delay, if any.
-  int Start(std::optional<int> chosen, const std::vector<int>& round_trips);
+  // `minimum`: the lowest delay to use when the player chose none (the game profile's MinDelay).
+  int Start(std::optional<int> chosen, const std::vector<int>& round_trips,
+            int minimum = PING_DELAY_MIN);
   // Each frame: once both medians are known, picks again, once per session and only in its first
   // RELINK_FRAMES, so the delay never moves in a fight. Returns the delay it replaced when it did.
   std::optional<int> Relink(int my_rtt_ms, int peer_rtt_ms, int direct_rtt_ms = -1);
@@ -134,6 +136,7 @@ public:
   double OneWayMs() const { return m_one_way_ms; }
 
 private:
+  int m_minimum = PING_DELAY_MIN;
   std::optional<int> m_picked;
   bool m_relinked = false;
   int m_frames = 0;
