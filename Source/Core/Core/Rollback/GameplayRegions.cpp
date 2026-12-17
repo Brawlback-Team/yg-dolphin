@@ -863,6 +863,9 @@ u64 SkippedPasses()
 }
 }  // namespace GuestRenderSkip
 
+// The pad decoding (ClampS8, ClampU8, LightPressesForPort, HostDecodePadSlot) is adapted from Brawl
+// Online by Sarah Ohlin (GPL-2.0-or-later):
+// https://github.com/sarahkittyy/brawlonline.net, core/src/Rollback/GameplayRollback.cpp
 namespace DirectPads
 {
 namespace
