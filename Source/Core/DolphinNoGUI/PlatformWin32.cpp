@@ -73,6 +73,7 @@ private:
   bool CreateRenderWindow();
   bool CreateAdoptedWindow();
   void UpdateWindowPosition();
+  void SetFullscreen(bool fullscreen);
   void ProcessEvents();
   void UpdateEmbedFocus();
   void KeepAdoptedPlaced();
@@ -90,6 +91,10 @@ private:
   bool m_control_down = false;
   bool m_alt_down = false;
   std::set<WPARAM> m_modifier_keys;
+  // The standalone window's place and style before full screen.
+  WINDOWPLACEMENT m_windowed_placement{sizeof(WINDOWPLACEMENT)};
+  LONG_PTR m_windowed_style = 0;
+  LONG_PTR m_windowed_ex_style = 0;
 
   int m_window_x = Config::Get(Config::MAIN_RENDER_WINDOW_XPOS);
   int m_window_y = Config::Get(Config::MAIN_RENDER_WINDOW_YPOS);
@@ -326,6 +331,40 @@ void PlatformWin32::UpdateWindowPosition()
   m_window_y = rc.top;
   m_window_width = rc.right - rc.left;
   m_window_height = rc.bottom - rc.top;
+}
+
+// Standalone only: a borderless window over the whole monitor it is on, and back. The swap chain
+// follows through WM_SIZE.
+void PlatformWin32::SetFullscreen(bool fullscreen)
+{
+  if (IsEmbedded() || fullscreen == m_window_fullscreen)
+    return;
+  if (fullscreen)
+  {
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    if (!GetWindowPlacement(m_hwnd, &m_windowed_placement) ||
+        !GetMonitorInfo(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+    {
+      return;
+    }
+    m_windowed_style = GetWindowLongPtr(m_hwnd, GWL_STYLE);
+    m_windowed_ex_style = GetWindowLongPtr(m_hwnd, GWL_EXSTYLE);
+    m_window_fullscreen = true;
+    SetWindowLongPtr(m_hwnd, GWL_STYLE, (m_windowed_style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+    SetWindowLongPtr(m_hwnd, GWL_EXSTYLE, m_windowed_ex_style & ~WS_EX_CLIENTEDGE);
+    const RECT& rc = monitor.rcMonitor;
+    SetWindowPos(m_hwnd, HWND_TOP, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  }
+  else
+  {
+    m_window_fullscreen = false;
+    SetWindowLongPtr(m_hwnd, GWL_STYLE, m_windowed_style);
+    SetWindowLongPtr(m_hwnd, GWL_EXSTYLE, m_windowed_ex_style);
+    SetWindowPlacement(m_hwnd, &m_windowed_placement);
+    SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  }
 }
 
 // An adopted window can end up somewhere else in the app's window (Windows keeps a window's screen
@@ -587,11 +626,24 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
       else if (wParam == VK_F11)
         Embed::Out("key fullscreen");
     }
-    else if (wParam == VK_ESCAPE)
+    else if (!(lParam & (1 << 30)))
     {
-      platform->RequestShutdown();
+      // Escape never closes the game: pressed by habit, it ended the match for everyone.
+      if (wParam == VK_F11)
+        platform->SetFullscreen(!platform->IsWindowFullscreen());
+      else if (wParam == VK_ESCAPE)
+        platform->SetFullscreen(false);
     }
     break;
+
+  // No pointer over the game in full screen.
+  case WM_SETCURSOR:
+    if (platform && platform->IsWindowFullscreen() && LOWORD(lParam) == HTCLIENT)
+    {
+      SetCursor(nullptr);
+      return TRUE;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
 
   // The end of a Shift+Tab press: Tab or Shift let go.
   case WM_KEYUP:
@@ -652,6 +704,13 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
   case WM_SYSCHAR:
     if (platform && platform->IsEmbedded() && wParam != VK_F4)
       return 0;
+    // Alt+Enter: full screen. Its WM_SYSCHAR would only beep.
+    if (platform && !platform->IsEmbedded() && wParam == VK_RETURN)
+    {
+      if (msg == WM_SYSKEYDOWN && (lParam & (1 << 29)) && !(lParam & (1 << 30)))
+        platform->SetFullscreen(!platform->IsWindowFullscreen());
+      return 0;
+    }
     return DefWindowProc(hwnd, msg, wParam, lParam);
 
   // When embedded, the app's window was destroyed along with ours, so stop.
