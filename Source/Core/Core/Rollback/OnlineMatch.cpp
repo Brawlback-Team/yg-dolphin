@@ -401,8 +401,6 @@ void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimul
   const RingPort* port = RingPort::Active();
   if (IsInMeleeGameplay(system, 30) && !(port && port->Unchecked(frame)))
     replay.checksums[frame] = GameplayStateHash(system);
-  else
-    replay.checksums.erase(frame);  // a re-run can leave the match its first run was in
 }
 
 // The local pad the last boundary read, for set over's B and Start.
