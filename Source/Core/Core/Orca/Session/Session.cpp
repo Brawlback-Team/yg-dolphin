@@ -1953,11 +1953,9 @@ void Session::ReceiveSuggestions()
   for (const Suggestion& suggestion : m_transport.TakeSuggestions())
   {
     const int s = suggestion.seat;
-    if (s < 0 || s >= m_config.seats || IsLocal(s) || !InPlay(s) ||
-        suggestion.number <= m_suggestion_number[s])
-    {
+    // InPlay also refuses this player's own seats and any number the match has no seat for.
+    if (!InPlay(s) || suggestion.number <= m_suggestion_number[s])
       continue;
-    }
     // Only frames an honest player could be sampling, and never an unplug: the plan decides that.
     if (suggestion.frame <= m_received[s] ||
         suggestion.frame > m_frame + m_config.max_rollback + m_config.max_delay ||
