@@ -1,8 +1,11 @@
 // Copyright 2026 YouGame
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <tuple>
 
 #include <gtest/gtest.h>
 
@@ -143,7 +146,18 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
   const auto updated = Orca::UX::ParseGamePatches(b, &error);
   ASSERT_TRUE(original) << error;
   ASSERT_TRUE(updated) << error;
-  ASSERT_EQ(original->size(), updated->size());
+  // PPLUS321 adds two groups at the end: pads read on the main thread (16 words) and Project+'s
+  // light press made to work there (10 words).
+  ASSERT_EQ(original->size() + 26, updated->size());
+  for (size_t i = original->size(); i < updated->size(); ++i)
+  {
+    const auto& extra = (*updated)[i];
+    EXPECT_TRUE(extra.original.has_value());
+    EXPECT_TRUE((extra.address >= 0x80028B20 && extra.address <= 0x80028B58) ||
+                extra.address == 0x800171CC || extra.address == 0x80575AEC ||
+                extra.address == 0x80575B24 ||
+                (extra.address >= 0x806F2674 && extra.address <= 0x806F2690));
+  }
   unsigned moved = 0;
   for (size_t i = 0; i < original->size(); ++i)
   {
@@ -159,6 +173,64 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
     moved += boot;
   }
   EXPECT_EQ(moved, 4u);
+}
+
+// Project+'s light press (a trigger past 45 sets the digital L or R bit, unless that port's trigger
+// is set to shield) reads the port's setting relative to updateLow's stack, which only lands on
+// the settings when the pad thread runs it. With the pads read on the main thread, the patched
+// hooks must reach each port's own setting from any stack. This runs the patched instructions,
+// from Project+'s hook to the branch back, with a main-thread stack pointer.
+TEST_F(OrcaPPlus321, LightPressReadsEachPortsSettingOnAnyThread)
+{
+  std::string text;
+  ASSERT_TRUE(File::ReadFileToString(SYS + "Orca/PPLUS321.patches", text));
+  const auto patches = Orca::UX::ParseGamePatches(text, &error);
+  ASSERT_TRUE(patches) << error;
+  const auto word = [&](u32 address) -> std::optional<u32> {
+    for (const auto& patch : *patches)
+      if (patch.address == address)
+        return patch.value;
+    return std::nullopt;
+  };
+  constexpr u32 SETTINGS = 0x805B7480;  // 12 bytes a port: +0 L, +1 R
+  constexpr u32 MAIN_STACK = 0x8048F000;  // any stack but the pad thread's
+  for (const auto& [hook, back, field] : {std::tuple{0x80575AECu, 0x80575AF0u, 0u},
+                                          std::tuple{0x80575B24u, 0x80575B28u, 1u}})
+  {
+    for (u32 port = 0; port < 4; ++port)
+    {
+      std::array<u32, 32> gpr{};
+      gpr[1] = MAIN_STACK - 0x530;            // updateLow's frame
+      gpr[6] = gpr[1] + 8 + 12 * port;        // its read buffer, this port's row
+      u32 pc = hook;
+      std::optional<u32> loaded;
+      for (int steps = 0; steps < 8 && pc != back; ++steps)
+      {
+        const auto w = word(pc);
+        ASSERT_TRUE(w) << std::hex << pc << " is not patched";
+        const u32 op = *w >> 26, d = (*w >> 21) & 31, a = (*w >> 16) & 31, b = (*w >> 11) & 31;
+        const u32 imm = *w & 0xFFFF;
+        if (op == 18)  // b
+        {
+          const u32 li = *w & 0x03FFFFFC;
+          pc += (li & 0x02000000) ? li - 0x04000000 : li;
+          continue;
+        }
+        if (op == 31 && ((*w >> 1) & 0x3FF) == 40)  // subf
+          gpr[d] = gpr[b] - gpr[a];
+        else if (op == 15)  // addis
+          gpr[d] = (a ? gpr[a] : 0) + (imm << 16);
+        else if (op == 34)  // lbz r0
+          loaded = (a ? gpr[a] : 0) + static_cast<u32>(static_cast<s32>(static_cast<s16>(imm)));
+        else
+          FAIL() << std::hex << pc << ": unexpected instruction " << *w;
+        pc += 4;
+      }
+      EXPECT_EQ(pc, back) << std::hex << hook;
+      ASSERT_TRUE(loaded) << std::hex << hook;
+      EXPECT_EQ(*loaded, SETTINGS + 12 * port + field) << "port " << port << " field " << field;
+    }
+  }
 }
 
 TEST(OrcaPPlus321Launch, EightCharacterProfileName)

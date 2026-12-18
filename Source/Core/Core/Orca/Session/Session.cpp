@@ -1308,9 +1308,27 @@ Step Session::OnBoundary(int completed_frame, const Pad& local_pad, const Pads* 
   if (m_dirty < m_frame && !defer)
     return RollbackNow();
 
+  // The game waits for a final save (entering or leaving a match drops its older snapshots): hold
+  // here until every input before this frame is in, so no rollback can need those snapshots, then
+  // save. A short pause once per scene change; not a link stall, so delay doesn't rise for it.
+  const bool wants_final = m_dirty >= m_frame && m_game.WantsFinalSave();
+  if (wants_final && ConfirmedFrame() < m_frame - 1)
+  {
+    if (!m_stalling)
+    {
+      ++m_stats.stalls;
+      m_stall_frame = m_frame;
+      m_stall_began_ms = m_game.NowMs();
+      m_stall_after_input = false;
+    }
+    m_stalling = true;
+    m_stall_ended_ms = -1;
+    return {StepKind::Stall, m_frame};
+  }
+
   // Saved only now, since a rollback would drop it at once. While a wrong frame waits for the next
   // boundary, this state is already known to be replaced.
-  if (m_dirty >= m_frame && NeedsSnapshot(m_frame) && !SaveOnce(m_frame))
+  if (m_dirty >= m_frame && (NeedsSnapshot(m_frame) || wants_final) && !SaveOnce(m_frame))
     return Fail(fmt::format("Saving frame {} failed", m_frame));
 
   // Too far ahead of the slowest player's inputs: wait without running. A player still replaying
@@ -1431,6 +1449,10 @@ bool Session::SaveOnce(int frame)
 {
   if (m_last_saved == frame)
     return true;
+  // A rollback loads the newest snapshot at or before its first changed frame, which is after
+  // ConfirmedFrame() and at or after m_dirty: never before this frame once both are past it.
+  m_game.SetSaveIsFinal(frame <= std::min(ConfirmedFrame() + 1, m_dirty) &&
+                        (m_saved.empty() || *m_saved.rbegin() < frame));
   if (!m_game.Save(frame))
     return false;
   m_last_saved = frame;
@@ -2398,6 +2420,14 @@ void Session::CheckChecksums()
   while (f <= final_up_to)
   {
     const std::optional<u64> hash = m_game.SnapshotChecksum(f);
+    if (!hash && m_game.SnapshotDropped(f))
+    {
+      // Never coming: skip it. The peer may have sent one; it stays unmatched, which is harmless.
+      m_last_checksum_frame = f;
+      ++m_stats.checksums_skipped;
+      f += m_config.checksum_every;
+      continue;
+    }
     if (!hash)
       break;  // not saved yet
     m_local_checksums[f] = *hash;

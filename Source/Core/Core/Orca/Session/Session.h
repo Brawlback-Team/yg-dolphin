@@ -78,6 +78,13 @@ public:
   // Snapshot the current state as the start of `frame`. Only frames the session may roll back to or
   // checksum are saved; Load is never asked for an unsaved frame.
   virtual bool Save(int frame) = 0;
+  // Before each Save: whether that save is final, that is no Load will ever ask for an earlier
+  // frame and no later frame is saved. Only at a final save may a game drop older snapshots (to
+  // change its snapshot kind, say).
+  virtual void SetSaveIsFinal(bool final) {}
+  // True while the game waits for a final save (to change its snapshot kind, say). The session
+  // then holds at the next frame until every input before it is in, and saves it.
+  virtual bool WantsFinalSave() const { return false; }
   // Restore the state at the start of `frame`; the next boundary reached is the end of `frame`.
   virtual bool Load(int frame) = 0;
   // The pads every port reports while `frame` runs.
@@ -87,6 +94,9 @@ public:
   // A hash of the saved state at the start of `frame`, for desync detection (nullopt if not saved).
   // Only asked every Config::checksum_every frames; it may be computed at Save time.
   virtual std::optional<u64> SnapshotChecksum(int frame) = 0;
+  // True when the state at the start of `frame` was saved but is no longer kept, so
+  // SnapshotChecksum(frame) will never answer (the session then skips that checksum).
+  virtual bool SnapshotDropped(int frame) const { return false; }
   // The block map of the state whose SnapshotChecksum(frame) was asked: per fixed-size block of the
   // checksummed RAM, a short hash, the same on every machine with the same RAM (empty: none kept).
   // After a desync both players swap theirs, so each can log which blocks differ.
@@ -311,6 +321,8 @@ struct Stats
   int snapshot_every = 1;
   int stalls = 0;
   int checksums_matched = 0;
+  // Checksum frames skipped because the game dropped their snapshot (Game::SnapshotDropped).
+  int checksums_skipped = 0;
   int confirmed_frame = -1;
   // The current input delay, whether the player chose it (Config::fixed_delay), and how the
   // adaptive one got there: raises (for the link or the others' stalls), lowers, and raises that

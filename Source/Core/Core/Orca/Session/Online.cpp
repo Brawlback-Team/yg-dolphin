@@ -34,6 +34,7 @@
 #include "Core/Orca/Bundle.h"
 #include "Core/Orca/Engine/Module.h"
 #include "Core/Orca/Profile.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Orca/Status.h"
 #include "Core/HW/SI/SI_Device.h"
 #include "Core/Orca/Session/Events.h"
@@ -167,7 +168,7 @@ std::string UxKeyPart(int engine, int game)
 std::string CompatibilityKeyParts()
 {
   if (const Profile* profile = ActiveProfile(); profile && profile->mod)
-    return ModKeyParts(*profile);
+    return ModKeyParts(*profile) + Rollback::GameplayKeyPart();
   std::string parts = fmt::format("orca|{}|", Common::GetScmRevGitStr());
   if (const Profile* profile = ActiveProfile())
   {
@@ -232,6 +233,8 @@ std::string CompatibilityKeyParts()
   parts += "|disc=" + Env("ORCA_DISC_SHA1");
   // Version of what the in-game UX writes to emulated memory (name tags, mode locks).
   parts += RunningUxKeyPart();
+  // Gameplay-only snapshots and their region set.
+  parts += Rollback::GameplayKeyPart();
   return parts;
 }
 

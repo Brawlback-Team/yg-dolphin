@@ -47,7 +47,10 @@
 #include "Core/Orca/UX/UX.h"
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/PowerPC/MMU.h"
+#include "Core/Rollback/Cow.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Diag.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Loopback.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/Rollback/Rollback.h"
@@ -655,6 +658,9 @@ void SyncTest(Core::System& system)
   rec.dev = XXH3_64bits(state.data(), state.size());
   rec.regions = HashRegions(system);
   rec.ram = XXH3_64bits(rec.regions.data(), rec.regions.size() * sizeof(u64));
+  // With gameplay-only snapshots a load restores only part of RAM: compare the gameplay state.
+  if (Cow::HasTrackedRegions())
+    rec.ram = GameplayStateHash(system);
   if (s_diag || s_sections)
   {
     rec.dev_buf.assign(state.begin(), state.end());
@@ -773,6 +779,9 @@ void SyncTest(Core::System& system)
 
 // ---- Bench ----
 
+std::optional<std::pair<s64, TimePoint>> s_bench_ref;
+s64 s_bench_load_ticks = 0;
+
 void Bench(Core::System& system, bool first_pass)
 {
   using clock = std::chrono::steady_clock;
@@ -800,6 +809,13 @@ void Bench(Core::System& system, bool first_pass)
     // Rewind once per 60 new frames; the re-run reaches this frame again without rewinding.
     if (first_pass && s_frame % 60 == 0 && ring.Has(s_frame - s_bench_k))
     {
+      if (Diag::KeepThrottle() && !s_bench_ref)
+      {
+        auto& timing = system.GetCoreTiming();
+        s_bench_ref = timing.GetThrottleReference();
+        s_bench_load_ticks = static_cast<s64>(timing.GetTicks());
+        Core::SetIsThrottlerTempDisabled(true);
+      }
       t0 = clock::now();
       if (ring.Load(system, s_frame - s_bench_k))
       {
@@ -884,7 +900,8 @@ void LogLoopbackResult(int frame)
 {
   const LoopbackRun& run = Lb();
   // Checksums must have kept flowing until the end, not just started.
-  const int expected = run.stats.confirmed_frame / s_lb_checksum_every - 2;
+  const int expected =
+      run.stats.confirmed_frame / s_lb_checksum_every - 2 - run.stats.checksums_skipped;
   // With a silent remote, the session must give up after the silence starts, and every checksum
   // before that must still match.
   const bool pass = s_lb_silent_from >= 0 ? run.gave_up_at >= s_lb_silent_from &&
@@ -1468,12 +1485,10 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   // For YG_PADREC: the RAM checksum at the start of the next frame. Its pads are written below.
   u64 recorded_checksum = 0;
   bool record_here = s_padrec && first_pass_here && s_rewind_to < 0;
+  // The checksum a session compares (ComparableRamChecksum). With gameplay-only snapshots, record
+  // with YG_SAVE_ONLY_FROM=0 so this run switches into them at the same frames.
   if (record_here)
-  {
-    auto& memory = system.GetMemory();
-    recorded_checksum = RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                                    {memory.GetEXRAM(), memory.GetExRamSize()});
-  }
+    recorded_checksum = ComparableRamChecksum(system);
 
   if (first_pass_here && s_dump_frames_from >= 0 && frame_here == s_dump_frames_from)
     Config::SetCurrent(Config::MAIN_MOVIE_DUMP_FRAMES, true);
@@ -1601,7 +1616,20 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   }
   // The next frame is a re-run if it has run before. Sessions decide this themselves.
   if (!s_loopback && !RingPort::Active())
-    SetResimulating(s_frame <= s_max_frame && !s_render_reruns);
+  {
+    const bool resim = s_frame <= s_max_frame && !s_render_reruns;
+    SetResimulating(resim);
+    if (!resim && s_bench_ref)
+    {
+      auto& timing = system.GetCoreTiming();
+      auto ref = *s_bench_ref;
+      ref.first += static_cast<s64>(timing.GetTicks()) - s_bench_load_ticks;
+      timing.SetThrottleReference(ref);
+      s_bench_ref.reset();
+      if (Diag::KeepThrottle())
+        Core::SetIsThrottlerTempDisabled(false);
+    }
+  }
 
   // Skip the line if a session rolled back here and replaced the state and pads.
   record_here = record_here && s_frame == frame_here + 1;
@@ -1618,6 +1646,16 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
                s_padrec);
     if (frame_here % 60 == 0)
       std::fflush(s_padrec);
+    // A plain recording (no session) reloads its CSS image where a session would, so loopbacks
+    // can be checked against it after a match.
+    if (!s_loopback && !RingPort::Active() && CssReload::Reloader::Wanted())
+    {
+      static CssReload::Reloader s_css_reload(system, 0);
+      std::array<u8, 4> pad_bits{};
+      for (std::size_t seat = 0; seat < pad_bits.size(); ++seat)
+        pad_bits[seat] = pads[seat][0];
+      s_css_reload.BeforeFrame(s_frame, pad_bits);
+    }
   }
 
   // Online: stats were logged at the exit frame. Stop a bit later so the other player reaches its

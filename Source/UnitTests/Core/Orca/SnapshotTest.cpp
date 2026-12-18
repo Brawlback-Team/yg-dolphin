@@ -345,6 +345,81 @@ TEST_F(OrcaSnapshot, LabeledReplaySkipsHashesWithAndWithoutViewNames)
   EXPECT_NE(lines.find(verdict, first + verdict.size()), std::string::npos) << lines;
 }
 
+// A match whose START came before the seek point still reloads its CSS image at the end.
+TEST_F(OrcaSnapshot, AReplaySeekPutsTheCssReloadBack)
+{
+  SetSession("1");
+  const auto set = [](const char* key, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(key, value.c_str());
+#else
+    if (value.empty())
+      unsetenv(key);
+    else
+      setenv(key, value.c_str(), 1);
+#endif
+  };
+  const std::string source_before = Orca::GetEnv("ORCA_TEST_REPLAY_IN");
+  const std::string seek_before = Orca::GetEnv("ORCA_TEST_REPLAY_SEEK");
+  const Common::ScopeGuard restore([&] {
+    set("ORCA_TEST_REPLAY_IN", source_before);
+    set("ORCA_TEST_REPLAY_SEEK", seek_before);
+  });
+  auto& ram = m_system.GetMemory();
+  const u64 hash = Rollback::RamChecksum({ram.GetRAM(), ram.GetRamSize()}, {});
+  Orca::Net::ReplayArchive replay;
+  replay.first_frame = 0;
+  replay.origin_hash = hash;
+  replay.frames.resize(8);
+  for (auto& frame : replay.frames)
+    frame.ports = std::make_shared<const std::vector<Orca::Events::PortInfo>>();
+  Orca::Net::ReplayStreamInfo info;
+  info.compat = Orca::Online::CompatibilityKey();
+  info.origin_hash = hash;
+  info.first_frame = 0;
+  const auto bytes = Orca::Net::PackReplayStream(info, replay, {});
+  const std::string path = m_dir + "/seek.ygr";
+  File::IOFile file(path, "wb");
+  ASSERT_TRUE(file.WriteBytes(bytes.data(), bytes.size()));
+  file.Close();
+  set("ORCA_TEST_REPLAY_IN", path);
+  set("ORCA_TEST_REPLAY_SEEK", "3:6");
+  auto player = Rollback::ReplayStream::Player::FromEnv();
+  ASSERT_NE(player, nullptr);
+
+  namespace CR = Rollback::CssReload;
+  CR::Reloader reloader(m_system, 8);
+  CR::Saved in_match;
+  in_match.tracker.phase = CR::Phase::InMatch;
+  in_match.tracker.in_step = false;
+  in_match.image_frame = 1;
+  in_match.image = std::make_shared<Rollback::MachineImage>();
+  reloader.Load(in_match);
+
+  Rollback::ReplayStream::PlayerHost host;
+  host.restore_origin = [] { return true; };
+  host.read_nand = [](auto*) { return true; };
+  host.css_reload = [&] { return reloader.Save(); };
+  std::optional<CR::Saved> restored;
+  host.restore = [&](Rollback::MachineImage, const auto&, int frame, const CR::Saved& saved) {
+    EXPECT_EQ(frame, 3);
+    restored = saved;
+    return true;
+  };
+  host.set_catching_up = [](bool) {};
+  host.set_pads = [](int, const auto&) {};
+  host.stopping = [] { return false; };
+  host.stop = [](const auto&) {};
+  int running = -1;
+  for (int tick = 0; tick < 20 && !player->Over(); ++tick)
+    player->Step(m_system, host, &running, hash, 0, [](int, bool, const auto&, bool) {});
+  ASSERT_TRUE(restored);
+  EXPECT_EQ(restored->tracker.phase, CR::Phase::InMatch);
+  EXPECT_FALSE(restored->tracker.in_step);
+  EXPECT_EQ(restored->image_frame, 1);
+  EXPECT_EQ(restored->image, in_match.image);
+}
+
 TEST_F(OrcaSnapshot, UnlabeledReplayComparesFullRamUnlessViewNamesAreUsed)
 {
   SetSession("1");

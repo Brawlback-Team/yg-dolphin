@@ -90,6 +90,9 @@ RingPort::RingPort(Core::System& system, int max_rollback, bool unthrottled)
 {
   // Until the session sets them, every port reads as connected with nothing pressed.
   m_pads.fill(Orca::Net::DecodePad(Orca::Net::Pad{}));
+  // A load goes back at most max_rollback frames (see m_ring); twice that leaves a margin.
+  if (CssReload::Reloader::Wanted())
+    m_css_reload = std::make_unique<CssReload::Reloader>(system, 2 * (max_rollback + 2));
   s_active = this;
   if (m_unthrottled)
     Core::SetIsThrottlerTempDisabled(true);
@@ -124,7 +127,7 @@ bool RingPort::Save(int frame)
   // core captures the video thread's side in the command stream instead.
   if (m_system.IsDualCoreMode() && !m_system.GetFifo().DualCoreNG())
     m_system.GetFifo().SyncGPU(Fifo::SyncGPUReason::Other, true);
-  const bool allocated = m_ring.Save(m_system, frame);
+  const bool allocated = m_ring.Save(m_system, frame, m_save_is_final);
   double ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   if (Diag::SnapTime())
@@ -146,12 +149,18 @@ bool RingPort::Load(int frame)
   // Loading re-anchors the throttle. Keep the current reference so the time the rollback takes is
   // made up afterwards.
   if (!m_resimulating && !m_reference_before_load)
-    m_reference_before_load = m_system.GetCoreTiming().GetThrottleReference();
+  {
+    auto& timing = m_system.GetCoreTiming();
+    m_reference_before_load = timing.GetThrottleReference();
+    m_ticks_before_load = static_cast<s64>(timing.GetTicks());
+  }
   m_saved_since_run = -1;
   const auto start = std::chrono::steady_clock::now();
   if (m_system.IsDualCoreMode() && !m_system.GetFifo().DualCoreNG())
     m_system.GetFifo().SyncGPU(Fifo::SyncGPUReason::Other, true);
   const bool loaded = m_ring.Load(m_system, frame);
+  if (loaded && m_css_reload)
+    m_css_reload->Rewound(frame);
   if (Diag::SnapTime())
   {
     Diag::AddPortLoad(
@@ -188,6 +197,25 @@ void RingPort::SetPads(int frame, const Orca::Net::Pads& pads)
       timing.SetThrottleReference(reference);
     }
   }
+  if (m_css_reload)
+  {
+    std::array<u8, 4> pad_bits{};
+    for (std::size_t seat = 0; seat < pad_bits.size() && seat < pads.size(); ++seat)
+      pad_bits[seat] = pads[seat][0];
+    // The reload sets the clock back to the image's: pace from now on.
+    if (m_css_reload->BeforeFrame(frame, pad_bits))
+      ResetPacing();
+  }
+}
+
+bool RingPort::SnapshotDropped(int frame) const
+{
+  return m_ring.DroppedBySwitch(frame) || Unchecked(frame);
+}
+
+bool RingPort::Unchecked(int frame) const
+{
+  return m_css_reload && m_css_reload->Unchecked(frame);
 }
 
 void RingPort::SetCatchingUp(bool catching_up)
@@ -216,7 +244,13 @@ void RingPort::SetResimulating(bool resimulating)
   Rollback::SetResimulating(resimulating || m_catching_up);
   if (!resimulating && m_reference_before_load)
   {
-    m_system.GetCoreTiming().SetThrottleReference(*m_reference_before_load);
+    auto& timing = m_system.GetCoreTiming();
+    auto ref = *m_reference_before_load;
+    // Gameplay-only loads do not rewind CoreTiming's tick counter, so advance the reference cycle
+    // by the ticks elapsed during re-runs (0 for full-machine loads) to keep wall pacing locked
+    // at 59.94 fps instead of sleeping away the re-run frames.
+    ref.first += static_cast<s64>(timing.GetTicks()) - m_ticks_before_load;
+    timing.SetThrottleReference(ref);
     m_reference_before_load.reset();
   }
 }

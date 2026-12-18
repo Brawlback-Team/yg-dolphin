@@ -305,6 +305,7 @@ struct Match
     Clock::time_point loaded_time{};
     MachineImage image;
     std::vector<Orca::Net::NandEntry> nand;
+    CssReload::Saved css_reload;
     Orca::Net::ReplayArchive replay;
     bool armed = false;
     Clock::time_point taken{};
@@ -391,13 +392,12 @@ void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimul
   if (restored)
     replay.checksums.erase(replay.checksums.lower_bound(frame), replay.checksums.end());
   on_frame(frame, resimulating, ports, read_own);
-  if (frame % 60 == 0 && replay.first_frame >= 0)
-  {
-    auto& memory = system.GetMemory();
-    replay.checksums[frame] = RamChecksum(
-        {memory.GetRAM(), memory.GetRamSize()},
-        {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
-  }
+  // With gameplay-only snapshots a re-run restores only part of RAM, so the gameplay state is
+  // hashed instead: a re-run frame then hashes the same as its first run.
+  // Between a match and its CSS reload (CssReload.h) peers differ and so would a playback.
+  const RingPort* port = RingPort::Active();
+  if (frame % 60 == 0 && replay.first_frame >= 0 && !(port && port->Unchecked(frame)))
+    replay.checksums[frame] = ComparableRamChecksum(system);
 }
 
 // The local pad the last boundary read, for set over's B and Start.
@@ -812,10 +812,7 @@ void StartKeyframe(Core::System& system, Match& match, int frame,
   Orca::Net::ReplayArchive replay = match.replay;
   replay.boundary = *boundary;
   replay.frames.resize(static_cast<size_t>(frame - replay.first_frame));
-  auto& memory = system.GetMemory();
-  replay.target_hash = final_hash ? *final_hash :
-      RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                  {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
+  replay.target_hash = final_hash ? *final_hash : JoinChecksum(system);
   job->capture_ms = MsSince(capture_start);
   KeyframeJob* const raw = job.get();
   Orca::Net::KeyframeStore* const store = match.store.get();
@@ -2052,6 +2049,10 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
   bool capture_failed = false;
   const auto capture = ChooseJoinCapture(match.session.get(), match.doubles, next,
       std::max(match.replay.first_frame + 1, match.recovery_keyframe_from));
+  // Between a match end and its CSS reload the host's RAM is not what the joiner's catch-up makes
+  // (CssReload.h): wait for the reload.
+  const RingPort* const ring_port = RingPort::Active();
+  const bool css_reload_hold = ring_port && ring_port->HoldsJoins();
   if (match.keyframe_wanted && !match.job && match.store && header_ready)
   {
     if (fresh)
@@ -2061,7 +2062,7 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
     // steering, so the pick would be left half done.
     else if (next >= FirstKeyframeFrame() && next >= match.recovery_keyframe_from &&
              OriginReady(match) && next > match.replay.first_frame &&
-             !match.fresh && capture)
+             !match.fresh && capture && !css_reload_hold)
     {
       match.keyframe_wanted = false;
       StartKeyframe(system, match, capture->frame, capture->hash);
@@ -2501,7 +2502,8 @@ enum class Restore
   Broken,
 };
 Restore RestoreLocal(Core::System& system, Match& match, MachineImage image,
-                     const std::vector<Orca::Net::NandEntry>& nand_entries, int frame)
+                     const std::vector<Orca::Net::NandEntry>& nand_entries, int frame,
+                     const CssReload::Saved& css_reload = {})
 {
   IOS::HLE::FS::HostFileSystem* nand = system.IsWii() ? HostNand(system) : nullptr;
   if (!LocalNandReady(system.IsWii(), nand != nullptr, Core::WiiRootIsTemporary()))
@@ -2518,6 +2520,7 @@ Restore RestoreLocal(Core::System& system, Match& match, MachineImage image,
   }
   if (!match.port->LoadImage(std::move(image), frame))
     return Restore::Broken;
+  match.port->LoadCssReload(css_reload);
   // Frames from here are a new timeline; test runs' harness counts them as first passes.
   Rollback::Harness::Restart();
   return Restore::Done;
@@ -2717,6 +2720,8 @@ Load LoadKeyframe(Core::System& system, Match& match, int* frame_out)
   before->co_seats = match.co_seats;
   before->loaded_time = match.loaded_time;
   before->replay = match.replay;
+  if (match.port)
+    before->css_reload = match.port->SaveCssReload();
   if (!SnapshotRing::Capture(system, &before->image, false))
     return Load::Failed;
   if (nand)
@@ -2805,7 +2810,7 @@ bool RestoreBeforeJoin(Core::System& system, Match& match)
 {
   auto before = std::move(match.before_join);
   if (!before || RestoreLocal(system, match, std::move(before->image), before->nand,
-                              before->frame) != Restore::Done)
+                              before->frame, before->css_reload) != Restore::Done)
   {
     return false;
   }
@@ -2934,10 +2939,7 @@ ReplayStep AdvanceReplay(Core::System& system, Match& match, const FrameHook& on
     }
     return ReplayStep::Running;
   }
-  auto& memory = system.GetMemory();
-  const u64 hash = RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                              {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
-  if (hash != match.replay.target_hash)
+  if (JoinChecksum(system) != match.replay.target_hash)
   {
     if (!RestoreBeforeJoin(system, match))
     {
@@ -2975,8 +2977,9 @@ std::optional<int> StepReplayPlayer(Core::System& system, Match& match, const Fr
     after_restore();
     return true;
   };
-  host.restore = [&](MachineImage image, const std::vector<Orca::Net::NandEntry>& nand, int frame) {
-    if (RestoreLocal(system, match, std::move(image), nand, frame) != Restore::Done)
+  host.restore = [&](MachineImage image, const std::vector<Orca::Net::NandEntry>& nand, int frame,
+                     const CssReload::Saved& css_reload) {
+    if (RestoreLocal(system, match, std::move(image), nand, frame, css_reload) != Restore::Done)
       return false;
     after_restore();
     return true;
@@ -2990,6 +2993,7 @@ std::optional<int> StepReplayPlayer(Core::System& system, Match& match, const Fr
     fs->ReopenHostFiles();
     return ok;
   };
+  host.css_reload = [&match] { return match.port->SaveCssReload(); };
   host.set_catching_up = [&match](bool catching) { match.port->SetCatchingUp(catching); };
   host.set_pads = [&match](int frame, const Orca::Net::Pads& pads) {
     match.port->SetPads(frame, pads);
@@ -3267,6 +3271,8 @@ void CaptureQueueImage(Core::System& system, Match& match)
   auto qi = std::make_unique<Match::QueueImage>();
   qi->frame = match.running + 1;
   qi->replay = match.replay;
+  if (match.port)
+    qi->css_reload = match.port->SaveCssReload();
   const auto start = Clock::now();
   if (!SnapshotRing::Capture(system, &qi->image, false))
   {
@@ -3331,7 +3337,8 @@ bool MaybeRestoreQueueImage(Core::System& system, Match& match)
   std::unique_ptr<Match::QueueImage> image = std::move(match.queue_image);
   const auto start = Clock::now();
   const int frame = image->frame;
-  switch (RestoreLocal(system, match, std::move(image->image), image->nand, frame))
+  switch (RestoreLocal(system, match, std::move(image->image), image->nand, frame,
+                       image->css_reload))
   {
   case Restore::Done:
     break;

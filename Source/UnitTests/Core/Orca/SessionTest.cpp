@@ -100,8 +100,21 @@ u64 Mix(u64 h, u64 v)
 class FakeGame final : public Game
 {
 public:
+  void SetSaveIsFinal(bool final) override { m_next_save_final = final; }
+  bool WantsFinalSave() const override
+  {
+    return wants_final_from >= 0 && m_pads_frame + 1 >= wants_final_from && m_switched_at < 0;
+  }
   bool Save(int frame) override
   {
+    if (m_next_save_final)
+    {
+      ++m_final_saves;
+      m_final_floor = std::max(m_final_floor, frame);
+      // Like SnapshotRing switching kinds: it happens at the first final save it waited for.
+      if (WantsFinalSave())
+        m_switched_at = frame;
+    }
     // Saving the same frame twice between loads is wasted work (a full snapshot in Dolphin).
     if (!m_saved_since_load.insert(frame).second)
       ++m_double_saves;
@@ -119,6 +132,8 @@ public:
   }
   bool Load(int frame) override
   {
+    if (frame < m_final_floor)
+      ++m_loads_before_final;
     m_saved_since_load.clear();
     const auto it = m_snapshots.find(frame);
     if (it == m_snapshots.end())
@@ -150,6 +165,8 @@ public:
   void SetResimulating(bool resimulating) override { m_resimulating = resimulating; }
   std::optional<u64> SnapshotChecksum(int frame) override
   {
+    if (frame < dropped_before)
+      return std::nullopt;
     const auto it = m_snapshots.find(frame);
     if (it == m_snapshots.end())
       return std::nullopt;
@@ -164,6 +181,7 @@ public:
     const auto it = m_block_maps.find(frame);
     return it == m_block_maps.end() ? std::vector<u16>{} : it->second;
   }
+  bool SnapshotDropped(int frame) const override { return frame < dropped_before; }
   std::string HostCpu() const override { return host_cpu; }
   void ResetPacing() override { ++m_pacing_resets; }
   void StretchPacing(std::chrono::microseconds per_frame, int frames) override
@@ -195,6 +213,17 @@ public:
   // Game::BlockMap and Game::HostCpu (off: no maps, as before block maps existed).
   bool block_maps = false;
   std::string host_cpu;
+  // Like a ring that switched snapshot kinds: the snapshots before this frame are gone for good
+  // (Game::SnapshotDropped).
+  int dropped_before = 0;
+  // Game::SetSaveIsFinal: saves made final, the newest such frame, and loads of a frame before it.
+  bool m_next_save_final = false;
+  int m_final_saves = 0;
+  int m_final_floor = -1;
+  int m_loads_before_final = 0;
+  // Game::WantsFinalSave from this frame (-1: never) until a final save; the frame it came at.
+  int wants_final_from = -1;
+  int m_switched_at = -1;
   std::map<int, std::vector<u16>> m_block_maps;
   std::vector<int> m_ring;
   size_t m_next = 0;
@@ -1191,6 +1220,61 @@ TEST(OrcaSession, LatencyRollsBackAndStaysInSync)
     EXPECT_GT(p->session.GetStats().checksums_matched, 10);
   }
   EXPECT_GT(match.CompareConfirmed(), 1000);
+}
+
+// A save the session calls final is never followed by a load of an earlier frame, so a game may
+// drop its older snapshots there (gameplay-only snapshots switching kinds).
+TEST(OrcaSession, NoLoadGoesBeforeAFinalSave)
+{
+  Match match(Config{}, 4, 3);
+  match.Play(1200);
+  for (const Player* p : {match.a.get(), match.b.get()})
+  {
+    EXPECT_TRUE(p->session.Error().empty()) << p->session.Error();
+    EXPECT_GT(p->session.GetStats().rollbacks, 10);
+    EXPECT_GT(p->game.m_final_saves, 10);
+    EXPECT_EQ(p->game.m_loads_before_final, 0);
+  }
+}
+
+// A game that asks for a final save (to switch snapshot kinds) gets one within a short hold, even
+// though under latency the newest frame is always ahead of the confirmed inputs.
+TEST(OrcaSession, HoldsForAFinalSaveTheGameAsksFor)
+{
+  // Still pads: no rollback, whose re-run would make a final save by itself. Remote inputs arrive
+  // frames after the frame they're for is first run.
+  Config config;
+  config.max_delay = config.input_delay;
+  Match match(config, 5, 0);
+  for (Player* p : {match.a.get(), match.b.get()})
+  {
+    p->still = true;
+    p->game.wants_final_from = 300;
+  }
+  match.Play(1200);
+  for (const Player* p : {match.a.get(), match.b.get()})
+  {
+    EXPECT_TRUE(p->session.Error().empty()) << p->session.Error();
+    EXPECT_GE(p->game.m_switched_at, 300);
+    EXPECT_LE(p->game.m_switched_at, 300 + Config{}.max_rollback);
+    EXPECT_EQ(p->game.m_loads_before_final, 0);
+  }
+  EXPECT_GT(match.CompareConfirmed(), 1000);
+}
+
+// Checksums of snapshots one side dropped are skipped on that side, and the exchange goes on.
+TEST(OrcaSession, ChecksumsGoOnPastDroppedSnapshots)
+{
+  Match match(Config{}, 4, 3);
+  match.a->game.dropped_before = 200;
+  match.Play(1200);
+  for (const Player* p : {match.a.get(), match.b.get()})
+  {
+    EXPECT_TRUE(p->session.Error().empty()) << p->session.Error();
+    EXPECT_GT(p->session.GetStats().checksums_matched, 10);
+  }
+  EXPECT_GT(match.a->session.GetStats().checksums_skipped, 0);
+  EXPECT_EQ(match.b->session.GetStats().checksums_skipped, 0);
 }
 
 TEST(OrcaSession, LatencyBeyondTheWindowStalls)

@@ -19,6 +19,8 @@
 
 #include "Common/Buffer.h"
 #include "Common/CommonTypes.h"
+#include "Core/PowerPC/ConditionRegister.h"
+#include "Core/PowerPC/PowerPC.h"
 #include "InputCommon/GCPadStatus.h"
 
 class JitInterface;
@@ -33,10 +35,15 @@ namespace Rollback
 {
 // True while a rollback snapshot is being saved or loaded (CPU thread; single core only).
 bool InSnapshotDoState();
+// True while a snapshot load must leave the NAND as it is (SnapshotRing::ReloadImage).
+bool SnapshotKeepsNand();
 
 // True while frames are re-run after a load: host rendering is skipped and their audio dropped.
 bool IsResimulating();
 void SetResimulating(bool resimulating);
+// True while frames are re-run after a gameplay-only load. That load leaves the sound hardware where
+// it is, so its sound so far has been played once and it must not move on with the re-run.
+bool HoldsSound();
 
 // Holds InSnapshotDoState() true for its lifetime.
 class SnapshotScope
@@ -117,8 +124,11 @@ public:
   SnapshotRing(const SnapshotRing&) = delete;
   SnapshotRing& operator=(const SnapshotRing&) = delete;
 
-  // Returns true when the save had to allocate (a slot's first use, or a bigger state).
-  bool Save(Core::System& system, s64 frame);
+  // Returns true when the save had to allocate (a slot's first use, or a bigger state). With
+  // gameplay-only snapshots on, entering or leaving a match switches the snapshot kind and forgets
+  // every older snapshot, so it happens only when `may_switch`: the caller will never load an
+  // older frame, nor one saved before this one. Until then the current kind is kept.
+  bool Save(Core::System& system, s64 frame, bool may_switch = true);
   // Restores the snapshot taken at `frame`; false if missing or the state or NAND fails to restore.
   // Only call from the frame-boundary hook: snapshots resume at the hook's pc, so loading elsewhere
   // would run the boundary twice.
@@ -134,6 +144,12 @@ public:
   // done, then the checksum (and block map) once. Other snapshots, or when no worker can start,
   // are hashed at once as RamChecksum.
   std::optional<u64> RamChecksumAsync(s64 frame, std::vector<u16>* blocks);
+  // True when `frame` is older than the last switch into or out of gameplay-only snapshots: the
+  // switch forgets every snapshot, so no checksum of that frame will come.
+  bool DroppedBySwitch(s64 frame) const { return frame < m_switch_frame; }
+  // True when a Save allowed to switch (may_switch) would switch into or out of gameplay-only
+  // snapshots now: the game has entered or left a match.
+  bool WouldSwitch(Core::System& system) const;
 
   // The non-RAM state from the most recent Save, for hashing and diagnostics.
   std::span<const u8> LastState() const;
@@ -144,6 +160,10 @@ public:
   // renames that) loads an image from another machine as `frame`; the NAND must already match it.
   static bool Capture(Core::System& system, MachineImage* image, bool stop_journal);
   bool LoadMachineImage(Core::System& system, MachineImage image, s64 frame);
+  // Loads this machine's own earlier image (Capture) over the live state at a frame boundary,
+  // without taking a slot or using up the image, so a re-run can load it again. The NAND stays as
+  // it is (its journal is neither undone nor renumbered), and the ring's snapshots stay loadable.
+  static bool ReloadImage(Core::System& system, MachineImage& image);
 
 private:
   // `redisplay` shows the snapshot's frame again: true for keyframes, false for rollbacks.
@@ -166,6 +186,32 @@ private:
     // JitInterface::CodeGeneration() when saved (or last loaded); 0 when unknown (an image from
     // elsewhere), which never matches.
     u64 jit_generation = 0;
+    // Gameplay-only CoW snapshot: only gameplay-tracked RAM (via cow_id) and main-thread CPU
+    // registers.
+    bool gameplay_only = false;
+    // GameplayStateHash at the save, the snapshot's desync checksum when set: in a match while
+    // gameplay-only snapshots are on (whatever this snapshot's kind, so peers that switch at
+    // different frames compare the same thing), and for every gameplay-only snapshot. A
+    // gameplay-only load restores only part of RAM, so the rest differs between machines.
+    std::optional<u64> gameplay_hash;
+    struct CpuRegs
+    {
+      u32 gpr[32]{};
+      PowerPC::PairedSingle ps[32]{};
+      PowerPC::ConditionRegister cr{};
+      u32 fpscr = 0;
+      u8 xer_ca = 0;
+      u8 xer_so_ov = 0;
+      u16 xer_stringctrl = 0;
+      u32 spr[18]{};
+      u32 pc = 0;
+      u32 npc = 0;
+      // The console clock (time base) at the save, and the CPU ticks since its last whole step. A
+      // gameplay-only load doesn't rewind CoreTiming, so it sets the clock back instead: game code
+      // that stores the time then reads the same values on a re-run.
+      u64 time_base = 0;
+      u64 time_base_ticks = 0;
+    } cpu_regs{};
   };
 
   Slot* Find(s64 frame);
@@ -179,6 +225,12 @@ private:
   std::size_t m_next = 0;
   std::size_t m_last = 0;
   std::optional<bool> m_cow;
+  bool m_gameplay_mode = false;
+  // The frame of the last gameplay-only switch (DroppedBySwitch); -1: none.
+  s64 m_switch_frame = -1;
+  // The region set could not be resolved for this match: stay on whole-machine snapshots until
+  // the match ends, without trying (and asking for a final save) again every frame.
+  bool m_gameplay_unavailable = false;
   // The worker checksum in flight (RamChecksumAsync): its snapshot and frame (0, -1: none).
   u64 m_checksum_cow_id = 0;
   s64 m_checksum_frame = -1;
@@ -190,6 +242,16 @@ private:
 constexpr std::size_t RAM_BLOCK_SIZE = 64 * 1024;
 u64 RamChecksum(std::span<const u8> mem1, std::span<const u8> mem2,
                 std::vector<u16>* blocks = nullptr);
+// True when desync checksums hash the gameplay state (GameplayStateHash) instead of all of RAM:
+// gameplay-only snapshots are on and the game is in a match.
+bool UsesGameplayChecksum(Core::System& system);
+// What a joiner's replay of the host's inputs must reproduce. In a match with gameplay-only snapshots
+// that is the gameplay state: the rest of the host's RAM drifts with its rollbacks, and the joiner's
+// replay has none.
+u64 JoinChecksum(Core::System& system);
+// The checksum of live RAM that a snapshot taken now would have: RamChecksum of MEM1 and MEM2, or
+// GameplayStateHash in a match while gameplay-only snapshots are on.
+u64 ComparableRamChecksum(Core::System& system);
 
 // The pad a GameCube port (0-based) reports to the game this frame: RawInputOverride passed through
 // the input gate (InputGate.h). It fully replaces the host controller's status, so nothing local

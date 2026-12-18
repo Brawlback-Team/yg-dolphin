@@ -9,6 +9,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "Common/CommonTypes.h"
 #include "Core/CoreTiming.h"
 #include "Core/Orca/Session/Session.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Rollback.h"
 #include "InputCommon/GCPadStatus.h"
 
@@ -43,10 +45,14 @@ public:
   RingPort& operator=(const RingPort&) = delete;
 
   bool Save(int frame) override;
+  void SetSaveIsFinal(bool final) override { m_save_is_final = final; }
+  bool WantsFinalSave() const override { return m_ring.WouldSwitch(m_system); }
   bool Load(int frame) override;
   void SetPads(int frame, const Orca::Net::Pads& pads) override;
   void SetResimulating(bool resimulating) override;
   std::optional<u64> SnapshotChecksum(int frame) override;
+  // Also true for the frames the CSS reload leaves unchecked (CssReload.h).
+  bool SnapshotDropped(int frame) const override;
   std::vector<u16> BlockMap(int frame) const override;
   std::string HostCpu() const override;
   void ResetPacing() override;
@@ -70,12 +76,30 @@ public:
   // The port of the running session, or null.
   static RingPort* Active();
 
+  // True when frame `frame`'s RAM checksum is not compared: after a match until the CSS reload.
+  bool Unchecked(int frame) const;
+  // True when a drop-in keyframe must wait: a match ended and its CSS reload hasn't run yet.
+  bool HoldsJoins() const { return m_css_reload && m_css_reload->HoldsJoins(); }
+  // The CSS reload's side of a point this machine can be put back to (CssReload::Saved).
+  CssReload::Saved SaveCssReload() const
+  {
+    return m_css_reload ? m_css_reload->Save() : CssReload::Saved{};
+  }
+  void LoadCssReload(const CssReload::Saved& saved)
+  {
+    if (m_css_reload)
+      m_css_reload->Load(saved);
+  }
+
 private:
   Core::System& m_system;
   // Holds the newest max_rollback + 2 saves. That is enough: the session stalls once it is
   // max_rollback frames past the confirmed one, so any frame it loads or checksums has at most
   // max_rollback newer saves. This also holds with sparse snapshots (Config::snapshot_every).
   SnapshotRing m_ring;
+  // Reloads each machine's own CSS image after a match (Brawl/P+ with gameplay-only snapshots);
+  // null when off.
+  std::unique_ptr<CssReload::Reloader> m_css_reload;
   // The block maps of the newest checksummed frames. The snapshot itself is gone by the time a
   // peer's checksum shows a desync, so each map is made with its checksum.
   std::map<int, std::vector<u16>> m_block_maps;
@@ -83,12 +107,16 @@ private:
   double m_save_ms = 0;
   std::array<GCPadStatus, Orca::Net::MAX_SEATS> m_pads;
   bool m_unthrottled;
+  // SetSaveIsFinal: the ring may switch snapshot kinds only at a final save.
+  bool m_save_is_final = false;
   bool m_resimulating = false;
   bool m_catching_up = false;
   // The frame saved since the emulator last ran, since a stalled boundary asks to save it again.
   int m_saved_since_run = -1;
-  // The throttle reference from before a rollback load, restored when the re-run ends.
+  // The throttle reference and emulated tick counter from before a rollback load, restored when
+  // the re-run ends (advancing ref.first by any non-rewound re-run ticks in gameplay-only mode).
   std::optional<std::pair<s64, TimePoint>> m_reference_before_load;
+  s64 m_ticks_before_load = 0;
   // StretchPacing: moved onto the throttle reference as each of the next m_stretch_frames frames
   // starts its first run.
   std::chrono::microseconds m_stretch_per_frame{};

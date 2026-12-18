@@ -22,6 +22,7 @@
 #include "Common/Network.h"
 #include "Common/WorkQueueThread.h"
 #include "Core/Orca/Session/Keyframe.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/Rollback/Rollback.h"
 
@@ -218,6 +219,10 @@ public:
     int frame = 0;
     std::vector<u8> image;  // PackImage
     std::shared_ptr<const std::vector<Orca::Net::NandEntry>> nand;
+    // The CSS reload's state there (CssReload::Saved), its image packed: points of one match share
+    // it.
+    CssReload::Saved css_reload;  // without its image
+    std::shared_ptr<const std::vector<u8>> css_image;
   };
   SeekPoints(int spacing, std::size_t cap, std::size_t max_bytes);
   // Whether a point is due at `frame`, a replay from `origin`.
@@ -228,11 +233,16 @@ public:
   const Point* AtOrBefore(int frame) const;
   // The newest point's NAND, to share with the next point when unchanged.
   std::shared_ptr<const std::vector<Orca::Net::NandEntry>> LastNand() const;
+  // The newest point's packed CSS image when it is the one of `image_frame`, to share likewise.
+  std::shared_ptr<const std::vector<u8>> LastCssImage(s64 image_frame) const;
   int Spacing() const { return m_spacing; }
   std::size_t Size() const { return m_points.size(); }
   std::size_t Bytes() const { return m_bytes; }
 
 private:
+  // What point `i` adds to the memory used: its image, and its CSS image unless shared.
+  std::size_t AddedBytes(const Point& point, const Point* previous) const;
+
   int m_spacing;
   std::size_t m_cap;
   std::size_t m_max_bytes;
@@ -269,8 +279,11 @@ struct PlayerHost
   // Puts this machine's own origin back; its frame starts next. False: the run can't go on.
   std::function<bool()> restore_origin;
   // Puts back a seek point this player took, as `frame`.
-  std::function<bool(MachineImage image, const std::vector<Orca::Net::NandEntry>& nand, int frame)>
+  std::function<bool(MachineImage image, const std::vector<Orca::Net::NandEntry>& nand, int frame,
+                     const CssReload::Saved& css_reload)>
       restore;
+  // The CSS reload's state at the frame about to run, for a seek point.
+  std::function<CssReload::Saved()> css_reload;
   // This machine's session NAND, for a seek point.
   std::function<bool(std::vector<Orca::Net::NandEntry>* nand)> read_nand;
   std::function<void(bool catching_up)> set_catching_up;
@@ -349,6 +362,7 @@ private:
   bool m_labeled_recording = false;
   MachineImage m_seek_image;
   std::vector<Orca::Net::NandEntry> m_seek_nand;
+  CssReload::Saved m_seek_css;
   bool m_seek_taken = false;
   bool m_seek_done = false;
   // A saved replay's recorded menus, run flat out until the first fight (StillSkippingMenus).

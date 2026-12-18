@@ -1101,12 +1101,18 @@ bool SeekPoints::Due(int frame, int origin) const
   return frame >= (m_points.empty() ? origin : m_points.back().frame) + m_spacing;
 }
 
+std::size_t SeekPoints::AddedBytes(const Point& point, const Point* previous) const
+{
+  const bool shared = !point.css_image || (previous && previous->css_image == point.css_image);
+  return point.image.size() + (shared ? 0 : point.css_image->size());
+}
+
 void SeekPoints::Add(Point point)
 {
   if (point.image.empty() || !point.nand ||
       (!m_points.empty() && point.frame <= m_points.back().frame))
     return;
-  m_bytes += point.image.size();
+  m_bytes += AddedBytes(point, m_points.empty() ? nullptr : &m_points.back());
   m_points.push_back(std::move(point));
   while (!m_points.empty() && (m_points.size() > m_cap || m_bytes > m_max_bytes))
   {
@@ -1115,7 +1121,7 @@ void SeekPoints::Add(Point point)
     m_bytes = 0;
     for (std::size_t i = 1; i < m_points.size(); i += 2)
     {
-      m_bytes += m_points[i].image.size();
+      m_bytes += AddedBytes(m_points[i], kept.empty() ? nullptr : &kept.back());
       kept.push_back(std::move(m_points[i]));
     }
     m_points = std::move(kept);
@@ -1132,6 +1138,13 @@ const SeekPoints::Point* SeekPoints::AtOrBefore(int frame) const
 std::shared_ptr<const std::vector<Orca::Net::NandEntry>> SeekPoints::LastNand() const
 {
   return m_points.empty() ? nullptr : m_points.back().nand;
+}
+
+std::shared_ptr<const std::vector<u8>> SeekPoints::LastCssImage(s64 image_frame) const
+{
+  return m_points.empty() || m_points.back().css_reload.image_frame != image_frame ?
+             nullptr :
+             m_points.back().css_image;
 }
 
 SeekStart ChooseSeekStart(int target, int next, int origin, std::optional<int> point)
@@ -1375,11 +1388,17 @@ void Player::TakeSeekPoint(Core::System& system, const PlayerHost& host, int fra
   std::shared_ptr<const std::vector<Orca::Net::NandEntry>> keep = std::move(nand);
   if (const auto last = m_points->LastNand(); last && SameNand(*last, *keep))
     keep = last;
+  CssReload::Saved css = host.css_reload ? host.css_reload() : CssReload::Saved{};
+  const auto css_raw = std::exchange(css.image, nullptr);
+  auto css_packed = css_raw ? m_points->LastCssImage(css.image_frame) : nullptr;
   NOTICE_LOG_FMT(ROLLBACK, "Replay: seek point at frame {} took {:.1f} ms", frame, MsSince(started));
-  m_packing = std::async(std::launch::async,
-                         [frame, image = std::move(image), keep = std::move(keep)]() {
-                           return SeekPoints::Point{frame, PackImage(image), keep};
-                         });
+  m_packing = std::async(std::launch::async, [frame, image = std::move(image),
+                                              keep = std::move(keep), css, css_raw,
+                                              css_packed = std::move(css_packed)]() mutable {
+    if (css_raw && !css_packed)
+      css_packed = std::make_shared<const std::vector<u8>>(PackImage(*css_raw));
+    return SeekPoints::Point{frame, PackImage(image), keep, css, css_packed};
+  });
 }
 
 std::optional<int> Player::Step(Core::System& system, const PlayerHost& host, int* running,
@@ -1487,8 +1506,12 @@ std::optional<int> Player::Step(Core::System& system, const PlayerHost& host, in
         else if (start.from == SeekStart::From::Point)
         {
           MachineImage image;
+          CssReload::Saved css = point->css_reload;
+          if (point->css_image)
+            css.image = std::make_shared<MachineImage>();
           restored = UnpackImage(point->image, &image) &&
-                     host.restore(std::move(image), *point->nand, point->frame);
+                     (!css.image || UnpackImage(*point->css_image, css.image.get())) &&
+                     host.restore(std::move(image), *point->nand, point->frame, css);
         }
         if (!restored)
         {
@@ -1540,7 +1563,7 @@ std::optional<int> Player::Step(Core::System& system, const PlayerHost& host, in
   if (m_seek && m_seek_taken && !m_seek_done && frame == m_seek->second)
   {
     const int to = m_seek->first;
-    if (!host.restore(std::move(m_seek_image), m_seek_nand, to))
+    if (!host.restore(std::move(m_seek_image), m_seek_nand, to, std::exchange(m_seek_css, {})))
     {
       Finish(host, false, "couldn't seek in the replay");
       return std::nullopt;
@@ -1677,6 +1700,8 @@ std::optional<int> Player::Step(Core::System& system, const PlayerHost& host, in
   {
     m_seek_taken =
         host.read_nand(&m_seek_nand) && SnapshotRing::Capture(system, &m_seek_image, false);
+    if (host.css_reload)
+      m_seek_css = host.css_reload();
     Orca::Status::Line(fmt::format("orca replay seek-point {} {}", frame,
                                    m_seek_taken ? "taken" : "failed"));
   }
