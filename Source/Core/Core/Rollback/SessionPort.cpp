@@ -88,7 +88,7 @@ std::optional<Orca::Net::Step> EarlyStep(Core::System& system, Orca::Net::Sessio
 
 RingPort::RingPort(Core::System& system, int max_rollback, bool unthrottled)
     : m_system(system), m_ring(static_cast<std::size_t>(max_rollback) + 2),
-      m_unthrottled(unthrottled)
+      m_sounds(2 * (max_rollback + 2)), m_unthrottled(unthrottled)
 {
   // Until the session sets them, every port reads as connected with nothing pressed.
   m_pads.fill(Orca::Net::DecodePad(Orca::Net::Pad{}));
@@ -113,6 +113,12 @@ RingPort::~RingPort()
   Rollback::SetResimIntermediate(false);
   GuestRenderSkip::Forget();
   FileLoadHold::DropHold();
+  GuestSounds::Forget();
+  if (m_sounds.Reused() || m_sounds.Stopped())
+  {
+    NOTICE_LOG_FMT(ROLLBACK, "Sounds in re-run frames: {} kept playing, {} stopped",
+                   m_sounds.Reused(), m_sounds.Stopped());
+  }
   if (m_unthrottled)
     Core::SetIsThrottlerTempDisabled(false);
 }
@@ -166,6 +172,8 @@ bool RingPort::Load(int frame)
   const bool loaded = m_ring.Load(m_system, frame);
   if (loaded && m_css_reload)
     m_css_reload->Rewound(frame);
+  if (loaded && !LoadedGameplayOnly())
+    m_sounds.SoundRewound(frame);
   if (Diag::SnapTime())
   {
     Diag::AddPortLoad(
@@ -181,6 +189,9 @@ void RingPort::SetPads(int frame, const Orca::Net::Pads& pads)
   for (std::size_t port = 0; port < pads.size(); ++port)
     m_pads[port] = Orca::Net::DecodePad(pads[port]);
   m_saved_since_run = -1;
+  if (!m_sound_hooks_set)
+    m_sound_hooks_set = GuestSounds::Install(m_system);
+  m_sounds.BeginFrame(frame);
   // StretchPacing: a frame's first run starts per_frame later (earlier when negative) on the
   // throttle's schedule. Not in a re-run, which is unthrottled and ends by restoring the reference
   // saved before its load.
@@ -209,7 +220,11 @@ void RingPort::SetPads(int frame, const Orca::Net::Pads& pads)
       pad_bits[seat] = pads[seat][0];
     // The reload sets the clock back to the image's: pace from now on.
     if (m_css_reload->BeforeFrame(frame, pad_bits))
+    {
       ResetPacing();
+      m_sounds.Clear();
+      m_sounds.BeginFrame(frame);
+    }
   }
 }
 
@@ -239,6 +254,7 @@ void RingPort::SetCatchingUp(bool catching_up)
 bool RingPort::LoadImage(MachineImage image, int frame)
 {
   m_saved_since_run = -1;
+  m_sounds.Clear();
   return m_ring.LoadMachineImage(m_system, std::move(image), frame);
 }
 

@@ -304,6 +304,11 @@ bool IsResimulating()
   return s_resimulating.load(std::memory_order_relaxed);
 }
 
+bool LoadedGameplayOnly()
+{
+  return s_loaded_gameplay_only;
+}
+
 bool HoldsSound()
 {
   return s_loaded_gameplay_only && IsResimulating();
