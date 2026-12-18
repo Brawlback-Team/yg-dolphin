@@ -19,9 +19,12 @@ using namespace SerialInterface;
 
 constexpr u32 BASE = 0x0D006400;
 constexpr u32 IN_HI_0 = BASE | 0x04;
+constexpr u32 IN_LO_0 = BASE | 0x08;
+constexpr u32 IN_HI_1 = BASE | 0x10;
 constexpr u32 STATUS = BASE | 0x38;
 constexpr u32 RDST0 = 0x20000000;
 constexpr u32 RDST1 = 0x00200000;
+constexpr u32 RDST2 = 0x00002000;
 constexpr u32 ERRLATCH = 0x40000000;
 
 class FakePad final : public ISIDevice
@@ -34,12 +37,13 @@ public:
   DataResponse GetData(u32& hi, u32& low) override
   {
     hi = buttons;
-    low = 0;
+    low = sticks;
     return m_response;
   }
   void SendCommand(u32, u8) override {}
 
   u32 buttons = 0;
+  u32 sticks = 0;
 
 private:
   DataResponse m_response;
@@ -50,22 +54,24 @@ class SIRelatch : public testing::Test
 protected:
   void SetUp() override
   {
-    // Channel 0 has a controller; the others are empty.
+    // Channels 0 and 1 have a controller (the two players); the others are empty.
     for (int i = 0; i < MAX_SI_CHANNELS; ++i)
     {
       auto pad = std::make_unique<FakePad>(
-          m_system, i, i == 0 ? DataResponse::Success : DataResponse::ErrorNoResponse);
-      if (i == 0)
-        m_pad = pad.get();
+          m_system, i, i < 2 ? DataResponse::Success : DataResponse::ErrorNoResponse);
+      if (i < 2)
+        m_pads[i] = pad.get();
       m_si.AddDevice(std::move(pad));
     }
     m_si.RegisterMMIO(&m_mmio, BASE);
     // Take whatever was ready, as the game does when it reads its pads.
     Read(IN_HI_0);
+    Read(IN_HI_1);
   }
   void TearDown() override
   {
     Read(IN_HI_0);
+    Read(IN_HI_1);
     for (int i = 0; i < MAX_SI_CHANNELS; ++i)
       m_si.RemoveDevice(i);
   }
@@ -74,7 +80,7 @@ protected:
   Core::System& m_system = Core::System::GetInstance();
   SerialInterfaceManager& m_si = m_system.GetSerialInterface();
   MMIO::Mapping m_mmio;
-  FakePad* m_pad = nullptr;
+  FakePad* m_pads[2] = {};
 };
 }  // namespace
 
@@ -83,26 +89,31 @@ protected:
 // pads the hook sets must still be read.
 TEST_F(SIRelatch, MarksTheNewPadsReadyAfterTheLastPollWasRead)
 {
-  ASSERT_EQ(Read(STATUS) & RDST0, 0u);
-  m_pad->buttons = 0x01008080;
+  ASSERT_EQ(Read(STATUS) & (RDST0 | RDST1), 0u);
+  m_pads[0]->buttons = 0x01008080;
+  m_pads[0]->sticks = 0x80801020;  // C-stick and triggers
+  m_pads[1]->buttons = 0x02007F81;
   m_si.RelatchInputs();
-  EXPECT_EQ(Read(STATUS) & RDST0, RDST0);
+  // Every player's pads, not only the first's.
+  EXPECT_EQ(Read(STATUS) & (RDST0 | RDST1), RDST0 | RDST1);
   EXPECT_EQ(Read(IN_HI_0), 0x01008080u);
+  EXPECT_EQ(Read(IN_LO_0), 0x80801020u);
+  EXPECT_EQ(Read(IN_HI_1), 0x02007F81u);
   // Reading takes it, as after a poll.
-  EXPECT_EQ(Read(STATUS) & RDST0, 0u);
+  EXPECT_EQ(Read(STATUS) & (RDST0 | RDST1), 0u);
 }
 
 TEST_F(SIRelatch, LeavesAnEmptyChannelNotReady)
 {
   m_si.RelatchInputs();
-  EXPECT_EQ(Read(STATUS) & RDST1, 0u);
+  EXPECT_EQ(Read(STATUS) & RDST2, 0u);
 }
 
 // The hook's pads replace the buffer, but not the error an earlier transfer left for the game.
 TEST_F(SIRelatch, KeepsALatchedError)
 {
   m_mmio.Write<u32>(m_system, IN_HI_0, ERRLATCH);
-  m_pad->buttons = 0x01008080;
+  m_pads[0]->buttons = 0x01008080;
   m_si.RelatchInputs();
   EXPECT_EQ(Read(IN_HI_0), ERRLATCH | 0x01008080u);
   m_mmio.Write<u32>(m_system, IN_HI_0, 0);
