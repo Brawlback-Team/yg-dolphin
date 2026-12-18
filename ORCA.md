@@ -2612,10 +2612,12 @@ An empty map is valid. Every loaded port's name is replaced; a missing port show
 (one-based N). The reader keeps its original metadata for reconnect overlap checks. Brawl's
 in-game tags retain their existing five-character ASCII conversion; unsupported glyphs use its
 port label. Worn tags are renamed on the character select when the view map changes. Controls
-and queue metadata remain those of the recording. Names change guest RAM, so recorded full-RAM
-checksum comparisons are retained in test playback and in a player's own product replay without
-a view-time name map. Playback with a view-time map still validates stream hashes, compatibility,
-the local origin, and reconnect overlap.
+and queue metadata remain those of the recording. Names change guest RAM, so a recording carries
+a hash of the gameplay state instead (frame, random seeds, each fighter's damage, stocks, position
+and action), every 60 frames of a Brawl or Project+ match. Playback compares it whatever names are
+shown and ends `orca replay done fail` with the first differing frame. Menus and other games are not
+compared (`checked=0`). Playback also validates stream hashes, compatibility, the local origin, and
+reconnect overlap.
 
 The desktop bridge is `window.yougameDesktop.orca.watchReplay({ bytes?, url?, names, launch? })`.
 Supply exactly one source: the page fetches a saved replay with its own session and passes an
