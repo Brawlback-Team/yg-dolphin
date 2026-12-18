@@ -513,15 +513,16 @@ constexpr std::chrono::seconds RANKED_STALL_LIMIT{15};
 // Set over: holding B this long on the results screen leaves the room.
 constexpr std::chrono::milliseconds SET_OVER_HOLD{1500};
 
-// The player's own input delay: the page's "delay N" (with "caps delay"). nullopt when the page
-// set none, or sent "delay auto": the session picks it from ping (HeldDelay). Never the session's
-// adaptive delay: players want a delay that never moves with the link; lag shows as rollbacks or
-// stalls.
+// The player's own input delay: the page's "delay N" (with "caps delay"), or ORCA_DELAY without a
+// page. nullopt when neither set one, or the page sent "delay auto": the session picks it from ping
+// (HeldDelay). Never the session's adaptive delay: players want a delay that never moves with the
+// link; lag shows as rollbacks or stalls.
 std::optional<int> PlayerDelay()
 {
   if (Orca::Status::Cap("delay"))
     return Orca::Online::ChosenDelay();
-  return std::nullopt;
+  static const std::optional<int> from_environment = Orca::Online::DelayFromEnvironment();
+  return from_environment;
 }
 
 // ---- Test knobs (UX/Probe.h TestKnobsAllowed) ----
@@ -754,7 +755,9 @@ void PickDelay(Match& match, Orca::Net::Config& config)
   u32 sequence = 0;
   const std::vector<int> round_trips = Orca::Online::RecentRoundTrips(&sequence);
   const std::optional<int> chosen = PlayerDelay();
-  config.fixed_delay = match.delay.Start(chosen, round_trips);
+  const Orca::Profile* const profile = Orca::ActiveProfile();
+  config.fixed_delay = match.delay.Start(
+      chosen, round_trips, profile ? static_cast<int>(profile->min_delay) : PING_DELAY_MIN);
   config.max_rollback = match.delay.Window(*config.fixed_delay);
   if (!match.delay.Picked())
     return;
@@ -6090,9 +6093,10 @@ int WindowForOneWay(double one_way_ms, int delay)
   return std::clamp(static_cast<int>(needed), BASE_WINDOW, MAX_WINDOW);
 }
 
-int HeldDelay::Start(std::optional<int> chosen, const std::vector<int>& round_trips)
+int HeldDelay::Start(std::optional<int> chosen, const std::vector<int>& round_trips, int minimum)
 {
   *this = {};
+  m_minimum = minimum;
   std::vector<int> ms;
   std::ranges::copy_if(round_trips, std::back_inserter(ms), [](int v) { return v >= 0; });
   if (!ms.empty())
@@ -6101,7 +6105,7 @@ int HeldDelay::Start(std::optional<int> chosen, const std::vector<int>& round_tr
     // round trips when both players' links are alike.
     std::ranges::nth_element(ms, ms.begin() + ms.size() / 2);
     m_one_way_ms = ms[ms.size() / 2];
-    m_picked = DelayForOneWay(m_one_way_ms);
+    m_picked = std::max(DelayForOneWay(m_one_way_ms), m_minimum);
   }
   return Delay(chosen);
 }
@@ -6116,8 +6120,8 @@ std::optional<int> HeldDelay::Relink(int my_rtt_ms, int peer_rtt_ms, int direct_
     return std::nullopt;
   m_relinked = true;
   m_one_way_ms = *one_way_ms;
-  const int was = m_picked.value_or(DEFAULT_DELAY);
-  m_picked = DelayForOneWay(*one_way_ms);
+  const int was = Delay(std::nullopt);
+  m_picked = std::max(DelayForOneWay(*one_way_ms), m_minimum);
   return was;
 }
 
@@ -6125,7 +6129,7 @@ int HeldDelay::Delay(std::optional<int> chosen) const
 {
   if (chosen)
     return *chosen;
-  return m_picked.value_or(DEFAULT_DELAY);
+  return m_picked.value_or(std::max(DEFAULT_DELAY, m_minimum));
 }
 
 int HeldDelay::Window(int delay) const

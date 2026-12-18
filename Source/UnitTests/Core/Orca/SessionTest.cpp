@@ -6361,6 +6361,27 @@ TEST(OrcaHeldDelay, DelayAutoPicksFromPing)
   EXPECT_EQ(held.Start(Orca::Online::ChosenDelay(), {}), 3);
 }
 
+TEST(OrcaHeldDelay, APickNeverGoesBelowTheProfilesMinimum)
+{
+  using Rollback::OnlineMatch::HeldDelay;
+  HeldDelay held;
+  // Nothing measured, and a short link: the minimum.
+  EXPECT_EQ(held.Start(std::nullopt, {}, 4), 4);
+  EXPECT_EQ(held.Start(std::nullopt, {20, 20, 20}, 4), 4);
+  EXPECT_EQ(held.Relink(20, 20).value_or(-1), 4);
+  EXPECT_EQ(held.Delay(std::nullopt), 4);
+  // Both round trips to the room add up to 190 ms: still covered. At 200 ms: one more.
+  held.Start(std::nullopt, {20}, 4);
+  held.Relink(95, 95);
+  EXPECT_EQ(held.Delay(std::nullopt), 4);
+  held.Start(std::nullopt, {20}, 4);
+  held.Relink(100, 100);
+  EXPECT_EQ(held.Delay(std::nullopt), 5);
+  // The player's own choice may be lower.
+  EXPECT_EQ(held.Start(1, {20, 20, 20}, 4), 1);
+  EXPECT_EQ(held.Delay(2), 2);
+}
+
 // A delay the player set ("delay N") wins over the pick, at the start or mid-match.
 TEST(OrcaHeldDelay, AnExplicitChoiceWins)
 {

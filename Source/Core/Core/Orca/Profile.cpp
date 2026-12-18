@@ -889,6 +889,14 @@ std::optional<Profile> LoadProfileFrom(const std::string& sys_directory, const s
         profile.boot_nand_frame = number;
       else if (key == "JitClearFrame")
         profile.jit_clear_frame = number;
+      else if (key == "GameplayOnly")
+        profile.gameplay_only = number;
+      else if (key == "SkipGuestRender")
+        profile.skip_guest_render = number;
+      else if (key == "MinDelay" && (number < 1 || number > 6))
+        return fail("MinDelay must be 1 to 6 frames");
+      else if (key == "MinDelay")
+        profile.min_delay = number;
       else
         return fail(fmt::format("unknown key {}", key));
     }
@@ -1053,6 +1061,15 @@ std::string DiscOpenProblem(const std::string& disc_path)
                      plain ? extension : "no plain extension", file.GetSize());
 }
 
+std::string LauncherSdImage(const Profile& profile, const std::string& executable_path)
+{
+  if (std::string image = GetEnv("ORCA_SD_IMAGE"); !image.empty())
+    return image;
+  std::string folder;
+  SplitPath(executable_path, &folder, nullptr, nullptr);
+  return folder + profile.sd_image;
+}
+
 bool PrepareLauncherBoot(Profile* profile, const std::string& executable_path,
                          const std::string& disc_path, std::string* error)
 {
@@ -1085,9 +1102,7 @@ bool PrepareLauncherBoot(Profile* profile, const std::string& executable_path,
       profile->launcher_size}};
   if (!profile->sd_image.empty())
   {
-    std::string folder;
-    SplitPath(executable_path, &folder, nullptr, nullptr);
-    const std::string image = folder + profile->sd_image;
+    const std::string image = LauncherSdImage(*profile, executable_path);
     files.push_back({image, profile->sd_image_hash,
                      fmt::format("Orca: {} is missing or is not the SD card profile {} names", image,
                                  profile->game_id), profile->sd_image_size});

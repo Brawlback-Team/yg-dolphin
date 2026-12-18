@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -25,11 +26,24 @@
 #include "Core/Orca/Session/Online.h"
 #include "Core/Orca/UX/GamePatches.h"
 #include "Core/Orca/UX/UX.h"
+#include "Core/Rollback/GameplayRegions.h"
 
 namespace
 {
 const std::string SYS =
     (std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys/").string();
+
+void SetEnv(const char* name, const std::string& value)
+{
+#ifdef _WIN32
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty())
+    unsetenv(name);
+  else
+    setenv(name, value.c_str(), 1);
+#endif
+}
 
 class OrcaPPlus321 : public testing::Test
 {
@@ -85,9 +99,70 @@ TEST_F(OrcaPPlus321, ReleasePinsAndForcedMachine)
   EXPECT_EQ(next->frame_hook, 0x80017504u);
   EXPECT_EQ(next->frame_hook_word, 0x90170100u);
   EXPECT_EQ(next->boot_nand_frame, 600u);
+  EXPECT_EQ(next->min_delay, 4u);
+  EXPECT_EQ(old->min_delay, 1u);
   Config::AddLayer(Orca::GenerateConfigLoader(*next));
   EXPECT_TRUE(Config::Get(Config::MAIN_WII_SD_CARD));
   EXPECT_FALSE(Config::Get(Config::MAIN_ALLOW_SD_WRITES));
+}
+
+TEST_F(OrcaPPlus321, RollbackModesComeFromTheProfileUnlessTheEnvironmentSays)
+{
+  const auto modes = [] {
+    return std::tuple(Rollback::GameplayOnlyEnabled(), Rollback::GuestRenderSkip::Mode());
+  };
+  constexpr std::array VARIABLES{"YG_GAMEPLAY_ONLY", "YG_SKIP_GUEST_RENDER"};
+  std::array<std::string, 2> before;
+  for (std::size_t i = 0; i < VARIABLES.size(); ++i)
+  {
+    before[i] = Orca::GetEnv(VARIABLES[i]);
+    SetEnv(VARIABLES[i], "");
+  }
+  Orca::SetActiveProfile(std::nullopt);
+  EXPECT_EQ(modes(), std::tuple(false, 0));
+  Orca::SetActiveProfile(old);  // 3.2 says nothing about them
+  EXPECT_EQ(modes(), std::tuple(false, 0));
+  Orca::SetActiveProfile(next);
+  EXPECT_EQ(modes(), std::tuple(true, 1));
+  const std::string key = Rollback::GameplayKeyPart();
+  EXPECT_TRUE(key.starts_with("|gameplay=")) << key;
+  EXPECT_FALSE(key.starts_with("|gameplay=-")) << key;
+  for (const char* variable : VARIABLES)
+    SetEnv(variable, "0");
+  EXPECT_EQ(modes(), std::tuple(false, 0));
+  EXPECT_EQ(Rollback::GameplayKeyPart(), "");
+  Orca::SetActiveProfile(old);
+  for (const char* variable : VARIABLES)
+    SetEnv(variable, "1");
+  EXPECT_EQ(modes(), std::tuple(true, 1));
+  for (std::size_t i = 0; i < VARIABLES.size(); ++i)
+    SetEnv(VARIABLES[i], before[i]);
+  Orca::SetActiveProfile(std::nullopt);
+}
+
+TEST(OrcaHeldDelay, TheEnvironmentTakesOneToSixFrames)
+{
+  const std::string before = Orca::GetEnv("ORCA_DELAY");
+  for (const char* value : {"", "0", "7", "auto", "1 ", "12", "-1"})
+  {
+    SetEnv("ORCA_DELAY", value);
+    EXPECT_EQ(Orca::Online::DelayFromEnvironment(), std::nullopt) << value;
+  }
+  SetEnv("ORCA_DELAY", "1");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 1);
+  SetEnv("ORCA_DELAY", "6");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 6);
+  SetEnv("ORCA_DELAY", before);
+}
+
+TEST_F(OrcaPPlus321, TheSdImageMayLieInAnotherFolder)
+{
+  const std::string before = Orca::GetEnv("ORCA_SD_IMAGE");
+  SetEnv("ORCA_SD_IMAGE", "");
+  EXPECT_EQ(Orca::LauncherSdImage(*next, "C:/P+/Launcher/Launcher.dol"), "C:/P+/Launcher/sd.raw");
+  SetEnv("ORCA_SD_IMAGE", "D:/P+/Wii/card.raw");
+  EXPECT_EQ(Orca::LauncherSdImage(*next, "C:/P+/Launcher/Launcher.dol"), "D:/P+/Wii/card.raw");
+  SetEnv("ORCA_SD_IMAGE", before);
 }
 
 TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)

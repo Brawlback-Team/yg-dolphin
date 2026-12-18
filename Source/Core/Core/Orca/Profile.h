@@ -61,6 +61,13 @@ struct Profile
   // a different moment on each machine and desyncs them. So Orca drops every JIT block once, at the
   // end of this frame, after the codes have landed. Unset: no clear.
   std::optional<u32> jit_clear_frame;
+  // The rollback modes this game runs with (Rollback/GameplayRegions.h), all off when unset. The
+  // environment variables YG_GAMEPLAY_ONLY and YG_SKIP_GUEST_RENDER win over them.
+  u32 gameplay_only = 0;
+  u32 skip_guest_render = 0;
+  // The lowest input delay, in frames (1-6), an online session picks from ping (Rollback/OnlineMatch.h
+  // HeldDelay). A delay the player chose may be lower.
+  u32 min_delay = 1;
   // Game code a loader rewrites that Orca keeps running as the game's own (KeepGameCode lines):
   // every instruction fetch at `address` (MMU::TryReadInstruction, used by the JITs and
   // interpreters) gets `game` while memory there holds `loader`. Memory itself keeps the loader's
@@ -287,6 +294,10 @@ std::string HashFile(const std::string& path, const std::atomic<bool>* stop = nu
 // that won't open or read (with the system's own reason), one cut short, or one that isn't a disc
 // image. The app opens the disc before every run but never reads it, so a crash report needs this.
 std::string DiscOpenProblem(const std::string& disc_path);
+
+// The SD image a launcher profile boots with: ORCA_SD_IMAGE (a full path), else the profile's file
+// next to the launcher. Either way the boot checks it against the profile's hash.
+std::string LauncherSdImage(const Profile& profile, const std::string& executable_path);
 
 // A launcher profile's boot checks: the disc must match, and a worker verifies the loader and SD
 // image. Cache misses wait for verification; hits can boot offline while the full audit runs.
