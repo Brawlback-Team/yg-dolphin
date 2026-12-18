@@ -22,6 +22,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/Swap.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Rollback/Cow.h"
 #include "Core/Rollback/CssReload.h"
 #include "Core/System.h"
 
@@ -715,4 +716,134 @@ u64 GameplayStateHash(Core::System& system)
   }
   return XXH3_64bits(words, sizeof(words));
 }
+
+// Adapted from Brawl Online's ResimHide by Sarah Ohlin (GPL-2.0-or-later):
+// https://github.com/sarahkittyy/brawlonline.net, core/src/Rollback/GameplaySession.cpp
+namespace GuestRenderSkip
+{
+namespace
+{
+constexpr u32 SCENE_ROOT = 0x8059FF80u;  // g_gfSceneRoot (.sbss)
+constexpr u32 LAYER_FLAGS = 0x399u;
+constexpr u32 LAYER_STRIDE = 0x18u;
+constexpr int LAYERS = 9;
+constexpr u8 LAYER_DRAW = 0x80u;
+constexpr u32 ROOT_SHADOW = 0x464u;
+constexpr u8 SHADOW_ON = 0x40u;
+constexpr u32 LAYER_COPY = 0x4F8u;  // per layer {u8 on, s8 gfCopyEFBMgr slot}
+constexpr u8 NO_COPY = 0xFFu;
+
+struct Cleared
+{
+  u32 addr = 0;
+  u8 before = 0;
+  u8 written = 0;
+  u8 mask = 0;  // the bits that are ours; the game may change the others during the skipped frame
+};
+
+Cleared s_cleared[2 * LAYERS + 1]{};
+int s_count = 0;
+u64 s_passes = 0;
+
+u8* RamPtr(Memory::MemoryManager& mem, u32 addr)
+{
+  if (!IsMemAddr(addr, 1))
+    return nullptr;
+  const bool mem2 = addr >= MEM2_START;
+  u8* const base = mem2 ? mem.GetEXRAM() : mem.GetRAM();
+  const u32 off = addr - (mem2 ? MEM2_START : MEM1_START);
+  return (base && off < (mem2 ? mem.GetExRamSize() : mem.GetRamSize())) ? base + off : nullptr;
+}
+
+// The newest snapshot's undo log must save the page before this write. Written through
+// GetRollbackAlias, which the log does not see, the game's next write to the page would save the
+// cleared bits as the snapshot's own, and a rollback to it would turn the layers off for good.
+void Write(u8* p, u8 value)
+{
+  Cow::PrepareHostWrite(p, 1);
+  *p = value;
+}
+}  // namespace
+
+int Mode()
+{
+  static const int mode = [] {
+    const char* v = std::getenv("YG_SKIP_GUEST_RENDER");
+    return (v && *v) ? std::atoi(v) : 0;
+  }();
+  return mode;
+}
+
+bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checksum,
+            bool gameplay_snapshots)
+{
+  const bool pass = resimulating && (mode >= 2 || (mode == 1 && intermediate));
+  return pass && gameplay_checksum && gameplay_snapshots;
+}
+
+void Restore(Core::System& system)
+{
+  if (s_count == 0)
+    return;
+  auto& mem = system.GetMemory();
+  for (int n = 0; n < s_count; ++n)
+  {
+    const Cleared& c = s_cleared[n];
+    if (u8* p = RamPtr(mem, c.addr); p && (*p & c.mask) == (c.written & c.mask))
+      Write(p, static_cast<u8>((*p & ~c.mask) | (c.before & c.mask)));
+  }
+  s_count = 0;
+}
+
+void Forget()
+{
+  s_count = 0;
+}
+
+void Suppress(Core::System& system)
+{
+  if (s_count != 0)
+    Restore(system);
+  auto& mem = system.GetMemory();
+  const GuestReader g(mem);
+  const auto root_opt = g.Ptr32(SCENE_ROOT);
+  if (!root_opt)
+    return;
+  const u32 root = *root_opt;
+  if (!IsMemAddr(root + LAYER_FLAGS, LAYER_STRIDE * LAYERS) || !IsMemAddr(root + ROOT_SHADOW, 1) ||
+      !IsMemAddr(root + LAYER_COPY, 2 * LAYERS))
+    return;
+
+  const auto clear_bit = [&](u32 addr, u8 bit) {
+    u8* p = RamPtr(mem, addr);
+    if (!p || !(*p & bit))
+      return;
+    const u8 before = *p;
+    const u8 after = static_cast<u8>(before & ~bit);
+    s_cleared[s_count++] = {addr, before, after, bit};
+    Write(p, after);
+  };
+
+  for (int k = 0; k < LAYERS; ++k)
+  {
+    clear_bit(root + LAYER_FLAGS + LAYER_STRIDE * k, LAYER_DRAW);
+    const u32 copy = root + LAYER_COPY + 2 * k;
+    const u8* on_p = RamPtr(mem, copy);
+    u8* slot_p = RamPtr(mem, copy + 1);
+    if (on_p && slot_p && *on_p != 0 && static_cast<s8>(*slot_p) >= 0)
+    {
+      const u8 before = *slot_p;
+      s_cleared[s_count++] = {copy + 1, before, NO_COPY, 0xFF};
+      Write(slot_p, NO_COPY);
+    }
+  }
+  clear_bit(root + ROOT_SHADOW, SHADOW_ON);
+  ++s_passes;
+}
+
+u64 SkippedPasses()
+{
+  return s_passes;
+}
+}  // namespace GuestRenderSkip
 }  // namespace Rollback
