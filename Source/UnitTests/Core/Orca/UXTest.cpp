@@ -3440,12 +3440,16 @@ TEST(OrcaUXNameTags, NothingOutsideTheCharacterSelectOrWhenItDoesNotLookRight)
 
 namespace
 {
-// An adapter report: byte 0, then each port's 9 bytes.
-std::array<u8, 37> AdapterReport(std::array<std::array<u8, 9>, 4> ports)
+// An adapter report: the header byte, then each port's bytes.
+std::array<u8, AdapterReports::REPORT_SIZE>
+AdapterReport(std::array<std::array<u8, AdapterReports::PORT_SIZE>, AdapterReports::PORTS> ports)
 {
-  std::array<u8, 37> report{0x21};
+  std::array<u8, AdapterReports::REPORT_SIZE> report{0x21};
   for (size_t i = 0; i < ports.size(); ++i)
-    std::copy(ports[i].begin(), ports[i].end(), report.begin() + 1 + 9 * i);
+  {
+    std::copy(ports[i].begin(), ports[i].end(),
+              report.begin() + AdapterReports::HEADER_SIZE + AdapterReports::PORT_SIZE * i);
+  }
   return report;
 }
 constexpr std::array<u8, 9> EMPTY_PORT{};
@@ -3513,7 +3517,8 @@ TEST(OrcaUXAdapterReports, LocalPadReadsDolphinsAdapterWithoutTheApp)
   SetAdapterReportSource([&] { return report; });
   ControlReference::SetInputGate(true);
   ASSERT_TRUE(LocalPad());
-  report->data[1 + 9 + 1] = 0x01;
+  // The second port's first button byte.
+  report->data[AdapterReports::HEADER_SIZE + AdapterReports::PORT_SIZE + 1] = 0x01;
   ASSERT_TRUE(LocalPad(true));
   EXPECT_EQ(LocalPad()->button, PAD_BUTTON_A);
   ASSERT_TRUE(LastLocalDevice());

@@ -404,7 +404,7 @@ GCPadStatus MapAdapterPort(const AdapterPort& port)
 
 std::optional<Snapshot> AdapterReports::Read(std::span<const u8> report)
 {
-  if (report.size() != 1 + 9 * m_origins.size())
+  if (report.size() != REPORT_SIZE)
   {
     Forget();
     return std::nullopt;
@@ -415,7 +415,8 @@ std::optional<Snapshot> AdapterReports::Read(std::span<const u8> report)
   snapshot.owned = true;
   for (size_t i = 0; i < m_origins.size(); ++i)
   {
-    const std::span<const u8> wire = report.subspan(1 + 9 * i, 9);
+    const std::span<const u8> wire =
+        report.subspan(HEADER_SIZE + PORT_SIZE * i, PORT_SIZE);
     AdapterPort port;
     port.port = port.seat = static_cast<int>(i);
     port.connected = (wire[0] & 0x30) != 0;

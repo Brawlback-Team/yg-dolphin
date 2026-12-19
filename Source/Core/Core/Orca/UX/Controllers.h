@@ -107,13 +107,19 @@ std::optional<LocalChoice> ChooseLocalPad(const Snapshot& snapshot, double age_m
 class AdapterReports
 {
 public:
-  // `report`: byte 0, then 9 bytes a port. nullopt (and every port forgotten) for another size.
+  // A report is one header byte, then each port's bytes: its state, two bytes of buttons, four
+  // stick axes and two triggers.
+  static constexpr size_t HEADER_SIZE = 1;
+  static constexpr size_t PORT_SIZE = 9;
+  static constexpr size_t PORTS = 4;
+  static constexpr size_t REPORT_SIZE = HEADER_SIZE + PORT_SIZE * PORTS;
+  // nullopt (and every port forgotten) for a report of another size.
   std::optional<Snapshot> Read(std::span<const u8> report);
   // The adapter is gone: the next report's controllers are newly plugged in.
   void Forget() { m_origins = {}; }
 
 private:
-  std::array<std::optional<std::array<u8, 6>>, 4> m_origins;
+  std::array<std::optional<std::array<u8, 6>>, PORTS> m_origins;
 };
 constexpr int MAX_LOCAL = 2;
 // One seat uses the legacy chooser. Multiple seats use explicit assignments only; an empty
