@@ -79,16 +79,24 @@ bool HasTrackedRegions();
 u64 Snapshot();
 bool Has(u64 id);
 // Puts RAM back as it was at snapshot `id`, calling changed() once for each granule
-// (UndoLog::GRANULE bytes, or the page if smaller) written since that differs, just before it is
+// (Granules::SIZE bytes, or the page if smaller) written since that differs, just before it is
 // overwritten: `live` holds its current bytes and `saved` the ones it gets back. Granules that
 // already match are neither reported nor written. Calls come in no particular address order.
 // Newer snapshots are dropped and `id` becomes the newest, with an empty log. False if `id` is
 // not held.
 using ChangedBlock =
     std::function<void(u32 physical_address, u32 length, const u8* live, const u8* saved)>;
+// Optional filter for Restore: when set, only pages where report_page(physical_page_address) is
+// true invoke `changed`; other pages are restored directly without per-granule callbacks.
+using ReportPageFilter = std::function<bool(u32 physical_page_address)>;
 // `alongside`, if set, runs once during the restore, on a helper thread when one is free; it must
 // not touch tracked RAM (the L1 cache, for one). It runs even when the restore fails.
-bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside = {});
+// `live_unchanged_since`, if not 0, is the id of a snapshot after which the caller guarantees no
+// guest or host write landed in RAM. It lets Restore skip scanning hot pages, but only while that
+// snapshot is still the newest and no write the tracker saw (a fault, PrepareHostWrite) says
+// otherwise.
+bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside = {},
+             const ReportPageFilter& report_page = {}, u64 live_unchanged_since = 0);
 // Forgets snapshot `id`; its saved pages merge into the next older snapshot's log. While a worker
 // checksum hashes `id`, the drop waits until it ends.
 void Drop(u64 id);
@@ -143,6 +151,7 @@ struct Counters
   u64 pages_copied = 0;    // hot pages copied up front (with granule saves: shadows made)
   u64 pages_diffed = 0;    // shadowed pages compared with their shadows (granule saves)
   u64 granules_logged = 0;  // granules those comparisons logged
+  u64 pages_put_back = 0;  // by restores, once for each undo log that held the page
   u64 pages_reprotected = 0;
   u64 remaps = 0;  // mapping changes while armed
 };
