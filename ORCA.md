@@ -816,7 +816,9 @@ Without them a join rebuilds everything the host played since its Orca booted: a
 second on an M4 Pro, so 25 minutes of play took close to three minutes to join, and slower machines
 ran out of time after 10-12. A fresh start (`OnlineMatch.cpp` `FreshStart`) puts the host back at
 its own origin and leaves the main menu for the match's character select with a recorded exit, the
-way the player's own press would (`OnlineMenu.h` `FreshMove`). The exit is a typed event on the
+way the player's own press would (`OnlineMenu.h` `FreshMove`), which includes putting back the clear
+color the menu set to white: without that the results screen's background is white for the whole
+session. The exit is a typed event on the
 replay's first frame (`menu_exit`: 25 With Friends, 30 Casual, 31 Ranked), so a joiner replays the
 same move from its own origin. So is a new seed for the game's random numbers
 ([Random numbers](#random-numbers)). Frame numbers start again at the origin's.
