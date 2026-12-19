@@ -1970,10 +1970,10 @@ TEST(OrcaMod, GoldenLegacyCompatibilityKey)
   std::string previous = parts;
   previous.replace(previous.size() - 8, 8, "|ux=30");
   EXPECT_EQ(fmt::format("orca2:{:016x}", XXH3_64bits(previous.data(), previous.size())),
-            "orca2:bba6234c8adc9348");
+            "orca2:ebcf582095dc0cc0");
   previous.replace(previous.size() - 6, 6, "|ux=29");
   EXPECT_EQ(fmt::format("orca2:{:016x}", XXH3_64bits(previous.data(), previous.size())),
-            "orca2:6cabd3e6651bb60a");
+            "orca2:52a743b54f4ebd0d");
 }
 
 namespace

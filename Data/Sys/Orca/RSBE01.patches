@@ -446,14 +446,16 @@ end
 80024024 38210020 38210020    # addi  r1, r1, 0x20 (guard)
 80024028 4E800020 481C4904    # blr -> b 0x801E892C (VIWaitForRetrace, a tail call)
 
-# Draw, then copy, then wait. gfApplication::renderNormal (0x8001789C) calls gfFrameBuffer::sync
-# (GXDrawDone, the EFB-to-XFB copy, then the retrace wait above) before it draws the scene, so each
-# frame's copy holds the previous frame's picture. Here the call moves to the end of renderNormal,
+# Draw, then copy, then wait. The game draws into the EFB and copies it to the XFB, the buffer sent
+# to the screen. gfApplication::renderNormal (0x8001789C) calls gfFrameBuffer::sync (GXDrawDone, the
+# EFB-to-XFB copy, then the retrace wait above) before it draws the scene, so each frame's copy
+# holds the previous frame's picture. Here the call moves to the end of renderNormal,
 # after the draw: each frame copies its own picture and is shown one frame (about 15 ms) sooner.
 # Gameplay is the same; only when pictures are drawn and copied changes.
 # The new tail is in a cave in sora_scene (FreeSpace.h). sora_scene loads after the first frame
-# boundary, so renderNormal's two groups switch on only while it is loaded (0x806F45D0 is one of its
-# own words, next to the cave), and they are applied after the cave lands in the same boundary.
+# boundary, so the four groups in the `when` block switch on only while it is loaded (0x806F45D0 is
+# one of its own words, next to the cave), and they are applied after the cave lands in the same
+# boundary.
 806F45B0 7C63B82E 387E0058    # addi  r3, r30, 0x58 (the frame buffer)
 806F45B4 2C030000 4B92F531    # bl    0x80023AE4 (gfFrameBuffer::sync)
 806F45B8 41820010 80010014    # lwz   r0, 0x14(r1)  (renderNormal's epilogue from here on)
@@ -465,8 +467,9 @@ end
 
 # The EFB is cleared where sync was, as before, not by the copy. Brawl reads the last picture back
 # from the EFB at the start of renderNormal (gfKeepFrameBuffer::update) and shows it while a scene
-# loads; cleared at the copy, that picture was plain white. The clear is an EFB copy with stride 0,
-# which Dolphin clears for without copying (BPStructs.cpp): a real copy here would be shown.
+# loads; if the copy clears it, that picture comes out plain white. The clear is an EFB copy with
+# stride 0: Dolphin skips the copy when the stride is 0 and still clears (BPStructs.cpp). A real
+# copy here would go to the screen as an extra frame.
 806F45D4 3B39005C 9421FFF0    # stwu  r1, -0x10(r1)
 806F45D8 3B18005C 7C0802A6    # mflr  r0
 806F45DC 3AF70004 90010014    # stw   r0, 0x14(r1)
@@ -489,10 +492,10 @@ end
 806F4620 A07C001A 3C80CC01    # lis   r4, 0xCC01  (the GPU pipe, at 0xCC008000)
 806F4624 389C001C 38000061    # li    r0, 0x61  (a BP register write)
 806F4628 38BC005C 98048000    # stb   r0, -0x8000(r4)
-806F462C 38C00000 80650230    # lwz   r3, 0x230(r5)  (GXSetDispCopySrc: corner)
+806F462C 38C00000 80650230    # lwz   r3, 0x230(r5)  (the copy area's corner, from GXSetDispCopySrc)
 806F4630 4BA1B331 90648000    # stw   r3, -0x8000(r4)
 806F4634 39610050 98048000    # stb   r0, -0x8000(r4)
-806F4638 4BCFCD19 80650234    # lwz   r3, 0x234(r5)  (and size)
+806F4638 4BCFCD19 80650234    # lwz   r3, 0x234(r5)  (and its size)
 806F463C 80010054 90648000    # stw   r3, -0x8000(r4)
 806F4640 7C0803A6 98048000    # stb   r0, -0x8000(r4)
 806F4644 38210050 3C604D00    # lis   r3, 0x4D00  (stride 0: nothing is copied)
@@ -522,7 +525,7 @@ when 806F45D0 == 2C160007     # sora_scene is loaded (cmpwi r22, 7)
 80023FD4 54001838 54001838    # slwi  r0, r0, 3 (guard)
 
 80023C34 7FE3FB78 7FE3FB78    # mr    r3, r31 (guard)
-80023C38 480003F5 60000000    # bl    gfFrameBuffer::clearEFB -> nop (sync without a copy)
+80023C38 480003F5 60000000    # bl    gfFrameBuffer::clearEFB -> nop (no copy: do not wipe either)
 80023C3C 481BDEF9 481BDEF9    # bl    OSGetTime (guard)
 end
 

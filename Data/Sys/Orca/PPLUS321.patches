@@ -377,10 +377,10 @@ end
 806F4620 A07C001A 3C80CC01    # lis   r4, 0xCC01  (the GPU pipe, at 0xCC008000)
 806F4624 389C001C 38000061    # li    r0, 0x61  (a BP register write)
 806F4628 38BC005C 98048000    # stb   r0, -0x8000(r4)
-806F462C 38C00000 80650230    # lwz   r3, 0x230(r5)  (GXSetDispCopySrc: corner)
+806F462C 38C00000 80650230    # lwz   r3, 0x230(r5)  (the copy area's corner, from GXSetDispCopySrc)
 806F4630 4BA1B331 90648000    # stw   r3, -0x8000(r4)
 806F4634 39610050 98048000    # stb   r0, -0x8000(r4)
-806F4638 4BCFCD19 80650234    # lwz   r3, 0x234(r5)  (and size)
+806F4638 4BCFCD19 80650234    # lwz   r3, 0x234(r5)  (and its size)
 806F463C 80010054 90648000    # stw   r3, -0x8000(r4)
 806F4640 7C0803A6 98048000    # stb   r0, -0x8000(r4)
 806F4644 38210050 3C604D00    # lis   r3, 0x4D00  (stride 0: nothing is copied)
@@ -410,7 +410,7 @@ when 806F45D0 == 2C160007     # sora_scene is loaded (cmpwi r22, 7)
 80023FD4 54001838 54001838    # slwi  r0, r0, 3 (guard)
 
 80023C34 7FE3FB78 7FE3FB78    # mr    r3, r31 (guard)
-80023C38 480003F5 60000000    # bl    gfFrameBuffer::clearEFB -> nop (sync without a copy)
+80023C38 480003F5 60000000    # bl    gfFrameBuffer::clearEFB -> nop (no copy: do not wipe either)
 80023C3C 481BDEF9 481BDEF9    # bl    OSGetTime (guard)
 end
 
