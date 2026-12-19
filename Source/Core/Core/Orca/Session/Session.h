@@ -478,6 +478,9 @@ public:
   // Ends the session for something another player sent that this machine caught outside it (a
   // host's values for this player's own port): the next step ends, ErrorFromPeer.
   void EndForPeer(std::string error) { FailPeer(std::move(error)); }
+  // Ends the session for a fault this machine caught outside it (a file load that never finished):
+  // the next step ends, as for a desync.
+  void EndForLocal(std::string error) { Fail(std::move(error)); }
   const Stats& GetStats() const { return m_stats; }
   int CurrentFrame() const { return m_frame; }
   bool Resimulating() const { return m_resim_until >= 0; }

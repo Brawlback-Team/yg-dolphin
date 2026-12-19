@@ -51,6 +51,7 @@
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/Diag.h"
+#include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Harness.h"
 #include "Core/Rollback/InputGate.h"
@@ -734,6 +735,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
       Forget(&other);
   }
   m_next = (static_cast<std::size_t>(slot - m_slots.data()) + 1) % m_slots.size();
+  FileLoadHold::OnLoaded(system);
   if (Diag::SnapTime())
   {
     Diag::AddRingLoad(
@@ -993,6 +995,9 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
     s_frame_held_carry = 0;
     return;
   }
+  // While a file load holds the game, this hook fires once a video frame; that is not a new frame.
+  if (FileLoadHold::OnBoundary(guard))
+    return;
   Orca::Status::GameStarted();
   // A loader's codes rewrite game code without invalidating the JIT, so clear it once at the
   // profile's jit_clear_frame. Count only first runs (a joiner's catch-up counts; a rollback's

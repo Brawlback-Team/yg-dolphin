@@ -24,6 +24,7 @@
 #include "Core/HW/SystemTimers.h"
 #include "Core/Orca/Perf.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/Rollback.h"
 #include "Core/System.h"
 
@@ -406,9 +407,10 @@ TimePoint CoreTimingManager::CalculateTargetHostTimeInternal(s64 target_cycle)
 
 bool CoreTimingManager::IsSpeedUnlimited() const
 {
-  // Orca: frames re-run after a rollback load catch up to the present as fast as possible.
+  // Orca: frames re-run after a rollback load catch up to the present as fast as possible, and a
+  // file-load hold (no game frame runs) costs only the time it takes to emulate.
   return m_throttle_adj_clock_per_sec == 0 || Core::GetIsThrottlerTempDisabled() ||
-         Rollback::IsResimulating();
+         Rollback::IsResimulating() || Rollback::FileLoadHold::Holding();
 }
 
 std::pair<s64, TimePoint> CoreTimingManager::GetThrottleReference() const

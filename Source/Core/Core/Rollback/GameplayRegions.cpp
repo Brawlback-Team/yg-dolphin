@@ -161,6 +161,7 @@ struct RegionSetSpec
   // [address, word]: code the set depends on (a game patch). Without every word in RAM the match
   // keeps whole-machine snapshots.
   std::vector<std::pair<u32, u32>> require_words;
+  std::optional<FileLoadHold::Layout> file_load_hold;
 };
 
 std::optional<u32> ParseJsonU32(const picojson::value& v)
@@ -296,6 +297,12 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
       }
       spec.require_words.emplace_back(*addr, *word);
     }
+  }
+  if (const auto* v = get("file_load_hold"))
+  {
+    spec.file_load_hold = FileLoadHold::ParseLayout(*v);
+    if (!spec.file_load_hold)
+      ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid file_load_hold block in {}", path);
   }
 
   s_cached = std::move(spec);
@@ -456,7 +463,10 @@ std::string GameplayKeyPart()
   std::string contents;
   if (!File::ReadFileToString(RegionSetPath(), contents))
     return "|gameplay=-";
-  return fmt::format("|gameplay={:016x}", XXH3_64bits(contents.data(), contents.size())) +
+  // A peer that holds the game for file loads and one that does not finish loads at different
+  // frames.
+  return fmt::format("|gameplay={:016x}{}", XXH3_64bits(contents.data(), contents.size()),
+                     FileLoadHold::Enabled() ? "" : "|filehold=0") +
          CssReload::KeyPart();
 }
 
@@ -528,19 +538,47 @@ std::array<bool, 4> HumanPortsInMatch(Core::System& system)
   return out;
 }
 
-bool CanUseGameplayOnlySnapshots(Core::System& system)
+bool IsMatchLive(Core::System& system)
 {
-  if (!IsInMeleeGameplay(system, 30))
-    return false;
   // The match is over at game set (stOperatorRuleMelee isGameSet), well before the scene changes:
   // the game starts freeing the match's objects a few frames before scMelee ends, and that
   // untracked teardown must not run on a guess that a gameplay-only snapshot cannot undo.
-  if (IsGameSet(system))
+  return IsInMeleeGameplay(system, 30) && !IsGameSet(system);
+}
+
+bool RequiredWordsMatch(const std::vector<std::pair<u32, u32>>& words,
+                        const FileLoadHold::Read32& read32)
+{
+  return std::all_of(words.begin(), words.end(),
+                     [&](const auto& w) { return read32(w.first) == w.second; });
+}
+
+bool GameplaySetApplies(Core::System& system)
+{
+  if (!GameplayOnlyEnabled())
     return false;
+  const auto spec = LoadRegionSetSpec();
   const GuestReader g(system.GetMemory());
+  return spec && RequiredWordsMatch(spec->require_words, [&g](u32 a) { return g.U32(a); });
+}
+
+std::optional<FileLoadHold::Layout> FileLoadHoldLayout()
+{
+  const auto spec = LoadRegionSetSpec();
+  return spec ? spec->file_load_hold : std::nullopt;
+}
+
+bool CanUseGameplayOnlySnapshots(Core::System& system)
+{
+  if (!IsMatchLive(system))
+    return false;
   // The file thread (gfFileIOThread) loads into tracked heaps while its own state is untracked,
-  // so a gameplay-only load in the middle of a file request leaves the two out of step. Only use
+  // so a gameplay-only load in the middle of a file request leaves the two out of step. The
+  // file-load hold finishes every request before a frame is saved; without it, only use
   // gameplay-only snapshots while no request is queued or in progress.
+  if (FileLoadHold::Enabled())
+    return true;
+  const GuestReader g(system.GetMemory());
   const auto file_io = g.Ptr32(Addr::FILE_IO_MANAGER_PTR);
   const auto requests = file_io ? g.Ptr32(*file_io + Addr::FILE_IO_REQUESTS) : std::nullopt;
   const auto array = requests ? g.Ptr32(*requests + Addr::REQUEST_LIST_ARRAY) : std::nullopt;

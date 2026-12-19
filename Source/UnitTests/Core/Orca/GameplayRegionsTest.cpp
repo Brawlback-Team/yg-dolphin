@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// What the desync check sees in a match, and what the shipped Brawl region set
+// When a match counts as live, what the desync check sees, and what the shipped Brawl region set
 // (Sys/Rollback/brawl-gameplay.json) rewinds. Guest memory is written by hand, as the game lays it
 // out.
 
@@ -54,6 +54,31 @@ protected:
   const bool m_was_wii = m_system.IsWii();
 };
 }  // namespace
+
+// Game set ends it, not the scene change: the game frees the match's objects in between.
+TEST_F(GameplayRegions, AMatchIsLiveFromFrame30UntilGameSet)
+{
+  constexpr u32 scene_manager = 0x80001000;
+  constexpr u32 scene = 0x80001100;
+  constexpr u32 rule = 0x80001200;
+  constexpr u32 frame = 0x901812A4;
+  Write(0x805A0060, scene_manager);
+  Write(scene_manager + 4, scene);
+  Write(scene, 0x80001300);
+  WriteText(0x80001300, "scMelee");
+  Write(scene + 0x54, rule);
+  WriteHeap(1, 0x80001400, "Fighter1Instance", 0x81000000, 0x1000);
+  WriteHeap(2, 0x80001500, "StageInstance", 0x81001000, 0x1000);
+  Write(frame, 29);
+  EXPECT_FALSE(Rollback::IsMatchLive(m_system));
+  Write(frame, 30);
+  EXPECT_TRUE(Rollback::IsMatchLive(m_system));
+  Write(rule + 0x74, 0x01000000);
+  EXPECT_FALSE(Rollback::IsMatchLive(m_system));
+  Write(rule + 0x74, 0);
+  WriteText(0x80001300, "scSelctCharacter");
+  EXPECT_FALSE(Rollback::IsMatchLive(m_system));
+}
 
 // The desync check in a match: a difference in any of these must change the hash.
 TEST_F(GameplayRegions, TheStateHashSeesEveryPartOfTheMatch)
