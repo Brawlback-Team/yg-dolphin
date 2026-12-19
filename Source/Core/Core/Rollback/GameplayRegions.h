@@ -66,7 +66,11 @@ bool IsInMeleeScene(Core::System& system);
 // Per port, a human player in the current match (Brawl/P+ match init data); all false if unreadable.
 std::array<bool, 4> HumanPortsInMatch(Core::System& system);
 
-// True in match gameplay (frame >= 30) before game set.
+// True in scMelee once every load object of the scene reports ready: the match has started. Before
+// that the scene is loading, though its heaps exist and its frame counter runs.
+bool HasMatchStarted(Core::System& system);
+
+// True in match gameplay (started, frame >= 30) before game set.
 bool IsMatchLive(Core::System& system);
 
 // True when gameplay-only snapshots are safe: the match is live (IsMatchLive), and no file request
