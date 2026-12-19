@@ -4,13 +4,21 @@
 // The CSS reload decision (Rollback/CssReload.h): where the CSS image is taken, when a match arms
 // the reload, which press triggers it and at which frame, and which frames go unchecked.
 
+#include <algorithm>
 #include <array>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "Core/Orca/Engine/GuestMemory.h"
+#include "Core/Orca/Games/Brawl/OnlineMenu.h"
 #include "Core/Orca/Session/PadCodec.h"
+#include "Core/Orca/UX/GamePatches.h"
 #include "Core/Rollback/CssReload.h"
 #include "InputCommon/GCPadStatus.h"
 
@@ -519,3 +527,91 @@ TEST(CssReload, HidesButtonsHeldThroughTheReloadUntilReleased)
   EXPECT_EQ(run.tracker.masked, Masked(0, 0));
 }
 
+namespace
+{
+class FakeMemory final : public Orca::UX::GuestMemory
+{
+public:
+  bool Valid(u32 a) const override { return words.contains(a & ~3u); }
+  u32 Read32(u32 a) const override { return words.at(a); }
+  u16 Read16(u32 a) const override
+  {
+    return static_cast<u16>(words.at(a & ~3u) >> ((a & 2) != 0 ? 0 : 16));
+  }
+  u8 Read8(u32 a) const override
+  {
+    return static_cast<u8>(words.at(a & ~3u) >> (24 - 8 * (a & 3)));
+  }
+  void Write8(u32, u8) override { ADD_FAILURE(); }
+  void Write16(u32, u16) override { ADD_FAILURE(); }
+  void Write32(u32 a, u32 v) override { words[a] = v; }
+  std::map<u32, u32> words;
+};
+
+namespace Fresh = Orca::UX::FreshMove;
+
+// The character select's image: the patch landed, nothing requested, the earlier visit's numbers.
+FakeMemory CssImage()
+{
+  FakeMemory m;
+  m.words = {{CR::MENU_SONG_HOOK, CR::MENU_SONG_BRANCH},
+             {CR::MENU_SONG_REQUEST, 0},
+             {Fresh::RNG_DEFAULT, Fresh::RNG_VTABLE},
+             {Fresh::RNG_DEFAULT + Fresh::RNG_SEED, 0x4C561667},
+             {Fresh::RNG_MENU, Fresh::RNG_VTABLE},
+             {Fresh::RNG_MENU + Fresh::RNG_SEED, 0x207D5B71}};
+  return m;
+}
+}  // namespace
+
+TEST(CssReload, AReloadAsksForANewSongAndFreshRandomNumbers)
+{
+  constexpr u32 MENU = Fresh::RNG_MENU + Fresh::RNG_SEED;
+  constexpr u32 FIGHT = Fresh::RNG_DEFAULT + Fresh::RNG_SEED;
+  FakeMemory first = CssImage();
+  ASSERT_TRUE(CR::StartAfresh(first, 15002));
+  EXPECT_EQ(first.Read32(CR::MENU_SONG_REQUEST), 1u);
+  EXPECT_NE(first.Read32(MENU), 0x207D5B71u);
+  EXPECT_NE(first.Read32(FIGHT), 0x4C561667u);
+  // Every peer, and a re-run, writes the same.
+  FakeMemory peer = CssImage();
+  ASSERT_TRUE(CR::StartAfresh(peer, 15002));
+  EXPECT_EQ(peer.words, first.words);
+  // The same image after another match draws other numbers.
+  FakeMemory next = CssImage();
+  ASSERT_TRUE(CR::StartAfresh(next, 25023));
+  EXPECT_NE(next.Read32(MENU), first.Read32(MENU));
+  EXPECT_NE(next.Read32(FIGHT), first.Read32(FIGHT));
+}
+
+TEST(CssReload, NoSongIsAskedForWhereThePatchHasNotLanded)
+{
+  FakeMemory m = CssImage();
+  m.Write32(CR::MENU_SONG_HOOK, 0x9421FFE0);
+  m.Write32(CR::MENU_SONG_REQUEST, 0x83A40004);
+  EXPECT_FALSE(CR::StartAfresh(m, 15002));
+  EXPECT_EQ(m.Read32(CR::MENU_SONG_REQUEST), 0x83A40004u);
+  FakeMemory none;
+  EXPECT_FALSE(CR::StartAfresh(none, 15002));
+  EXPECT_TRUE(none.words.empty());
+}
+
+TEST(CssReload, TheShippedPatchHoldsTheHookAndTheRequest)
+{
+  const std::string sys =
+      std::string(__FILE__).substr(0, std::string(__FILE__).find("Source")) + "Data/Sys/";
+  std::ifstream file(sys + "Orca/PPLUS321.patches", std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(file), {}};
+  std::string error;
+  const auto patches = Orca::UX::ParseGamePatches(text, &error);
+  ASSERT_TRUE(patches) << error;
+  const auto value = [&](u32 address) -> std::optional<u32> {
+    const auto it = std::ranges::find(*patches, address, &Orca::UX::GamePatch::address);
+    return it == patches->end() ? std::nullopt : std::optional<u32>(it->value);
+  };
+  EXPECT_EQ(value(CR::MENU_SONG_HOOK), CR::MENU_SONG_BRANCH);
+  EXPECT_EQ(value(CR::MENU_SONG_REQUEST), 0u);
+  // The branch goes to the group's first word.
+  EXPECT_EQ(CR::MENU_SONG_HOOK + (CR::MENU_SONG_BRANCH & 0x03FFFFFC), 0x806F7E00u);
+  EXPECT_EQ(value(0x806F7E00), 0x3D80806Fu);
+}

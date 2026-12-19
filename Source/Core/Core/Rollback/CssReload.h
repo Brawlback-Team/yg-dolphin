@@ -36,6 +36,11 @@ namespace Core
 class System;
 }
 
+namespace Orca::UX
+{
+class GuestMemory;
+}
+
 namespace Rollback::CssReload
 {
 // Frames after the match ends before presses count: the results screen appears about 140 frames
@@ -132,6 +137,18 @@ bool HoldsJoins(const Tracker& tracker);
 // The GameCube buttons (PAD_BUTTON_*) the game must not see on `port` this frame: A or START held
 // through a reload until released (Tracker::masked). Applied by Rollback::InputOverride.
 u16 MaskedButtons(int port);
+
+// The request word of PPLUS321.patches' menu song group, and that group's hook: muSelCharTask::
+// processDefault's first word, with the branch to the group's code.
+constexpr u32 MENU_SONG_REQUEST = 0x806F7E80;
+constexpr u32 MENU_SONG_HOOK = 0x806876D4;
+constexpr u32 MENU_SONG_BRANCH = 0x4807072C;
+
+// The image restores the earlier visit's song and random numbers: ask for a new menu song, and
+// start the game's random numbers afresh, or every match would be followed by the same draws. A
+// pure function of `m` and the reload's frame, the same on every peer and re-run. False when
+// something wasn't there to write (the rest is still written).
+bool StartAfresh(Orca::UX::GuestMemory& m, s64 n);
 
 // What a Reloader needs to go on from a point of its timeline after the machine is put back there:
 // without it, a match whose START came before that point would end without its reload.

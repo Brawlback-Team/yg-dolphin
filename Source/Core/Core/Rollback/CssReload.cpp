@@ -9,9 +9,12 @@
 #include <tuple>
 
 #include "Common/Logging/Log.h"
+#include "Core/Core.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Orca/Engine/GuestMemory.h"
 #include "Core/Orca/Games/Brawl/FreeSpace.h"
 #include "Core/Orca/Games/Brawl/MatchBlock.h"
+#include "Core/Orca/Games/Brawl/OnlineMenu.h"
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/Rollback/GameplayRegions.h"
@@ -159,6 +162,27 @@ Decision Step(Tracker& tracker, s64 n, const Facts& facts)
   decision.unchecked = tracker.phase == Phase::Armed || tracker.phase == Phase::Pressed ||
                        n < tracker.checked_from;
   return decision;
+}
+
+bool StartAfresh(Orca::UX::GuestMemory& m, s64 n)
+{
+  namespace Fresh = Orca::UX::FreshMove;
+  constexpr u32 SEED = Fresh::RNG_MENU + Fresh::RNG_SEED;
+  bool done = false;
+  if (m.Valid(SEED) && m.Valid(SEED + 3))
+  {
+    // Never 0, which ApplySeed takes as "no seed".
+    const u32 seed = Fresh::RngSeed(m.Read32(SEED), static_cast<u32>(n)) | 0x80000000u;
+    done = Fresh::ApplySeed(m, seed);
+  }
+  // Only where the patch has landed: elsewhere the word is the game's.
+  if (!m.Valid(MENU_SONG_HOOK) || m.Read32(MENU_SONG_HOOK) != MENU_SONG_BRANCH ||
+      !m.Valid(MENU_SONG_REQUEST))
+  {
+    return false;
+  }
+  m.Write32(MENU_SONG_REQUEST, 1);
+  return done;
 }
 
 bool HoldsJoins(const Tracker& tracker)
@@ -340,6 +364,12 @@ bool Reloader::Reload(s64 n)
   }
   std::memcpy(kept, live.data(), live.size());
   m_system.GetJitInterface().InvalidateICache(KEPT_RANGE.begin, KEPT_RANGE.Size(), true);
+  {
+    const Core::CPUThreadGuard guard(m_system);
+    Orca::UX::GuardMemory guest(guard);
+    if (!StartAfresh(guest, n))
+      WARN_LOG_FMT(ROLLBACK, "CSS reload: no new menu song or random numbers at frame {}", n);
+  }
   NOTICE_LOG_FMT(ROLLBACK, "CSS reload: loaded the image of frame {} at frame {}", image_frame, n);
   return true;
 }
