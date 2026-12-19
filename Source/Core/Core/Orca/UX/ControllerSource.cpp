@@ -761,6 +761,12 @@ std::optional<GCPadStatus> LocalPad(int ordinal, bool for_frame)
   return pad;
 }
 
+std::optional<GCPadStatus> PeekLocalPad(int ordinal)
+{
+  const auto choice = Choose(ordinal, false);
+  return choice ? std::optional<GCPadStatus>(choice->pad) : std::nullopt;
+}
+
 std::optional<LocalDevice> LastLocalDevice()
 {
   return LastLocalDevice(0);

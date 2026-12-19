@@ -363,6 +363,8 @@ public:
   void Send(const Packet& packet) override;
   void SendToSeats(const std::map<int, Packet>& packets) override;
   std::vector<Packet> Receive() override;
+  void SendSuggestion(const Suggestion& suggestion) override;
+  std::vector<Suggestion> TakeSuggestions() override;
   bool Connected() const override;
 
   // Leaves the room (reporting a running match void).
@@ -490,6 +492,10 @@ std::string GameStartMessage(const std::string& queue, const std::string& match,
 std::string EncodePacket(const Packet& packet);
 // Direct inputs omit history and retain the oldest frames that fit, for every local seat.
 std::string EncodeDirectPacket(const Packet& packet);
+// A Suggestion as a direct link carries it: a tag byte, then frame, number and pad (17 bytes). It
+// names no seat: the link says who sent it.
+std::string EncodeSuggestion(const Suggestion& suggestion);
+bool DecodeSuggestion(std::string_view payload, Suggestion* suggestion);
 bool DecodePacket(const std::string& json, Packet* packet);
 // Port values in the room's "nm" and "kf" messages (exposed for tests): each entry is [seat, from,
 // name], plus controls hex (empty for none) and then queue hex when present. At most 16 entries are

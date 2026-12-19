@@ -27,6 +27,8 @@ namespace Orca::UX
 // input-age stats.
 std::optional<GCPadStatus> LocalPad(bool for_frame = false);
 std::optional<GCPadStatus> LocalPad(int ordinal, bool for_frame);
+// The same source's newest pad as it is, without gates, timing or side effects. Any thread.
+std::optional<GCPadStatus> PeekLocalPad(int ordinal);
 // CPU thread: keep explicit assignment mode for the lifetime of a multi-seat match.
 void SetLocalPadCount(int n);
 
