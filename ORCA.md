@@ -1100,6 +1100,9 @@ through it where a direct one takes about 1 ms.
   machines that share both a host subnet and a public address (`OneLan`). A shared /24 alone isn't
   one LAN: two homes on the same private range would otherwise tear down a working link. Failure
   rebuilds back off 2 s to 30 s. Each build is a new generation with fresh keys.
+  Dolphin netplay gives a direct attempt 2.5 s from signalling to the first authenticated datagram
+  when TURN is available. An ICE failure triggers fallback immediately. While the room marks a
+  friend away, netplay pauses negotiation and keeps any working link alive.
 - **Flood limit:** at most 300 packets a second per link after authentication (an honest Orca sends
   one a frame); the rest are dropped (their copy still comes through the relay).
 - **Switching off:** YouGame can turn links off for everyone with `"direct": false` in the ticket
@@ -1839,10 +1842,13 @@ server is ever asked for anything; nothing about connecting looks like Nintendo'
 
 - **The top page.** Brawl's Wi-Fi button reads PLAY ONLINE (Project+'s already does), with "Play
   different modes online." under it.
-- **A opens the game's own ONLINE page** (With Friends / With Anyone / Brawl Online) with no
-  connection window: no save check, no NAND access, no network task. B goes straight back.
-  Spectator never shows.
-- **Brawl Online** is the page's Options button (WiiConnect24), relabelled. It opens the With Anyone
+- **A opens the game's own ONLINE page** (With Friends / With Anyone) with no connection window: no
+  save check, no NAND access, no network task. B goes straight back. Spectator never shows, and
+  neither does the Options button (since 12-15, Luis: one online path; the .patches files still say
+  li r3, 1 so their bytes and the keys they feed stay the same, and UX/GamePatches.cpp
+  RetireGamePatchLines makes it li r3, 0 on load). What follows on Brawl Online describes the button as it was; its code still runs but
+  nothing reaches it.
+- **Brawl Online** (retired 12-15) was the page's Options button (WiiConnect24), relabelled. It opened the With Anyone
   page with Casual and With Friends rows and prints `orca menu online brawlonline`. Both rows play on
   YouGame's servers: its Casual is With Anyone's Casual (code 32, the same pick as 30: `orca menu
   online casual`, the app's queue and the queue's own character select) and its With Friends is the
