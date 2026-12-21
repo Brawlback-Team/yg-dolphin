@@ -42,6 +42,10 @@ constexpr u32 SCENE_MANAGER_PTR = 0x805A0060u;
 // scMelee's stOperatorRuleMelee, and its isGameSet byte (nonzero once the match is decided).
 constexpr u32 SC_MELEE_RULE = 0x54u;
 constexpr u32 RULE_IS_GAME_SET = 0x74u;
+// scMelee::process counts the scene's load objects that report ready (u8 at +0xD0) up to their
+// number (u8 at +0xD1), from 0 on every pass; the match starts once all of them are.
+constexpr u32 SC_MELEE_READY = 0xD0u;
+constexpr u32 SC_MELEE_READY_OF = 0xD1u;
 // gfFileIOManager (r13-0x442c), its queued-request list, and the list's array (u16 count at +2).
 constexpr u32 FILE_IO_MANAGER_PTR = 0x8059FFF4u;
 constexpr u32 FILE_IO_REQUESTS = 0x8u;
@@ -105,6 +109,12 @@ public:
     u32 v;
     std::memcpy(&v, p, 4);
     return Common::swap32(v);
+  }
+
+  std::optional<u8> U8(u32 addr) const
+  {
+    const u8* p = Ptr(addr, 1);
+    return p ? std::optional<u8>(*p) : std::nullopt;
   }
 
   std::optional<u32> Ptr32(u32 addr) const
@@ -559,12 +569,27 @@ std::array<bool, 4> HumanPortsInMatch(Core::System& system)
   return out;
 }
 
+bool HasMatchStarted(Core::System& system)
+{
+  const GuestReader g(system.GetMemory());
+  if (!SceneIs(g, "scMelee"))
+    return false;
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto ready = scene ? g.U8(*scene + Addr::SC_MELEE_READY) : std::nullopt;
+  const auto of = scene ? g.U8(*scene + Addr::SC_MELEE_READY_OF) : std::nullopt;
+  return ready && of && *of != 0 && *ready >= *of;
+}
+
 bool IsMatchLive(Core::System& system)
 {
   // The match is over at game set (stOperatorRuleMelee isGameSet), well before the scene changes:
   // the game starts freeing the match's objects a few frames before scMelee ends, and that
   // untracked teardown must not run on a guess that a gameplay-only snapshot cannot undo.
-  return IsInMeleeGameplay(system, 30) && !IsGameSet(system);
+  // It begins when the scene's loads are done, not at a game frame: while they run, the frame
+  // counter counts too and can pass 30, then starts again from 0. Until then the background music
+  // stream's first load (its own thread, untracked) decides when the match starts.
+  return IsInMeleeGameplay(system, 30) && HasMatchStarted(system) && !IsGameSet(system);
 }
 
 bool RequiredWordsMatch(const std::vector<std::pair<u32, u32>>& words,

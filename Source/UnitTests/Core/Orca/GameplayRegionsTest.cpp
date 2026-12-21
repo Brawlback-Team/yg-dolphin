@@ -69,6 +69,7 @@ TEST_F(GameplayRegions, AMatchIsLiveFromFrame30UntilGameSet)
   Write(scene + 0x54, rule);
   WriteHeap(1, 0x80001400, "Fighter1Instance", 0x81000000, 0x1000);
   WriteHeap(2, 0x80001500, "StageInstance", 0x81001000, 0x1000);
+  Write(scene + 0xD0, 0x04040000);  // all 4 load objects ready
   Write(frame, 29);
   EXPECT_FALSE(Rollback::IsMatchLive(m_system));
   Write(frame, 30);
@@ -77,6 +78,36 @@ TEST_F(GameplayRegions, AMatchIsLiveFromFrame30UntilGameSet)
   EXPECT_FALSE(Rollback::IsMatchLive(m_system));
   Write(rule + 0x74, 0);
   WriteText(0x80001300, "scSelctCharacter");
+  EXPECT_FALSE(Rollback::IsMatchLive(m_system));
+}
+
+// B-185: while the scene still loads, its heaps exist and its frame counter runs and can pass 30
+// before it starts again from 0 (a real P+ fight: game frame 41 at the end of loading). The match
+// is live only once every load object is ready (scMelee +0xD0 counts them up to +0xD1).
+TEST_F(GameplayRegions, AMatchStillLoadingIsNotLive)
+{
+  constexpr u32 scene_manager = 0x80001000;
+  constexpr u32 scene = 0x80001100;
+  constexpr u32 frame = 0x901812A4;
+  Write(0x805A0060, scene_manager);
+  Write(scene_manager + 4, scene);
+  Write(scene, 0x80001300);
+  WriteText(0x80001300, "scMelee");
+  Write(scene + 0x54, 0x80001200);
+  WriteHeap(1, 0x80001400, "Fighter1Instance", 0x81000000, 0x1000);
+  WriteHeap(2, 0x80001500, "StageInstance", 0x81001000, 0x1000);
+  Write(frame, 41);
+  // Values read in that fight: 0004cccc while loading, 0404cccc from the start on.
+  Write(scene + 0xD0, 0x0004CCCC);
+  EXPECT_FALSE(Rollback::HasMatchStarted(m_system));
+  EXPECT_FALSE(Rollback::IsMatchLive(m_system));
+  Write(scene + 0xD0, 0x0304CCCC);
+  EXPECT_FALSE(Rollback::IsMatchLive(m_system));
+  Write(scene + 0xD0, 0x0404CCCC);
+  EXPECT_TRUE(Rollback::HasMatchStarted(m_system));
+  EXPECT_TRUE(Rollback::IsMatchLive(m_system));
+  // No load objects: nothing says the scene is done, so it is not taken as started.
+  Write(scene + 0xD0, 0x0000CCCC);
   EXPECT_FALSE(Rollback::IsMatchLive(m_system));
 }
 
