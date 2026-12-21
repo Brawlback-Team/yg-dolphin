@@ -200,3 +200,41 @@ TEST_F(GameplayRegions, TheHomeMenuIsRewoundWithItsFileRequestAndHeap)
   EXPECT_TRUE(rewound(0x00495510, 0xC4)) << "gfHomeMenu";
   EXPECT_TRUE(rewound(network, network_size)) << "Network heap";
 }
+
+// A quit from the pause menu frees the match's objects in the frame it takes effect, outside what
+// a gameplay-only snapshot rewinds: a rollback over that frame ran the teardown twice and the game
+// read a pointer it had already cleared. While the pause menu is open (IfMngr +0xA9, set by
+// startPauseMenu and cleared by exitPauseMenu) the whole machine is saved.
+TEST_F(GameplayRegions, APausedMatchDoesNotUseGameplayOnlySnapshots)
+{
+  constexpr u32 scene_manager = 0x80001000;
+  constexpr u32 scene = 0x80001100;
+  constexpr u32 file_io = 0x80001600;
+  constexpr u32 requests = 0x80001700;
+  constexpr u32 request_array = 0x80001800;
+  constexpr u32 interface_manager = 0x80001900;
+  Write(0x805A0060, scene_manager);
+  Write(scene_manager + 4, scene);
+  Write(scene, 0x80001300);
+  WriteText(0x80001300, "scMelee");
+  Write(scene + 0x54, 0x80001200);
+  WriteHeap(1, 0x80001400, "Fighter1Instance", 0x81000000, 0x1000);
+  WriteHeap(2, 0x80001500, "StageInstance", 0x81001000, 0x1000);
+  Write(scene + 0xD0, 0x04040000);
+  Write(0x901812A4, 3595);
+  // No file request queued.
+  Write(0x8059FFF4, file_io);
+  Write(file_io + 8, requests);
+  Write(requests + 0x18, request_array);
+  Write(0x805A02D0, interface_manager);
+  ASSERT_TRUE(Rollback::IsMatchLive(m_system));
+  EXPECT_TRUE(Rollback::CanUseGameplayOnlySnapshots(m_system));
+  // Values read in a P+ 3.2.1 match: 1 with the pause menu open, 0 after it closed.
+  Write(interface_manager + 0xA8, 0x00010000);
+  EXPECT_FALSE(Rollback::CanUseGameplayOnlySnapshots(m_system));
+  Write(interface_manager + 0xA8, 0);
+  EXPECT_TRUE(Rollback::CanUseGameplayOnlySnapshots(m_system));
+  // No interface manager: nothing can be paused.
+  Write(0x805A02D0, 0);
+  EXPECT_TRUE(Rollback::CanUseGameplayOnlySnapshots(m_system));
+}

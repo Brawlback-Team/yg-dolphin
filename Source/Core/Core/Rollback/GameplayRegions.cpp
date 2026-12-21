@@ -46,6 +46,9 @@ constexpr u32 RULE_IS_GAME_SET = 0x74u;
 // number (u8 at +0xD1), from 0 on every pass; the match starts once all of them are.
 constexpr u32 SC_MELEE_READY = 0xD0u;
 constexpr u32 SC_MELEE_READY_OF = 0xD1u;
+// IfMngr, and the byte its startPauseMenu sets to 1 and exitPauseMenu to 0.
+constexpr u32 IF_MNGR_PTR = 0x805A02D0u;
+constexpr u32 IF_MNGR_PAUSE_MENU = 0xA9u;
 // gfFileIOManager (r13-0x442c), its queued-request list, and the list's array (u16 count at +2).
 constexpr u32 FILE_IO_MANAGER_PTR = 0x8059FFF4u;
 constexpr u32 FILE_IO_REQUESTS = 0x8u;
@@ -592,6 +595,17 @@ bool IsMatchLive(Core::System& system)
   return IsInMeleeGameplay(system, 30) && HasMatchStarted(system) && !IsGameSet(system);
 }
 
+bool IsMatchPaused(Core::System& system)
+{
+  const GuestReader g(system.GetMemory());
+  if (!SceneIs(g, "scMelee"))
+    return false;
+  const auto interface_manager = g.Ptr32(Addr::IF_MNGR_PTR);
+  const auto pause_menu =
+      interface_manager ? g.U8(*interface_manager + Addr::IF_MNGR_PAUSE_MENU) : std::nullopt;
+  return pause_menu && *pause_menu != 0;
+}
+
 bool RequiredWordsMatch(const std::vector<std::pair<u32, u32>>& words,
                         const FileLoadHold::Read32& read32)
 {
@@ -616,7 +630,11 @@ std::optional<FileLoadHold::Layout> FileLoadHoldLayout()
 
 bool CanUseGameplayOnlySnapshots(Core::System& system)
 {
-  if (!IsMatchLive(system))
+  // A quit from the pause menu ends the match in the frame it takes effect, and frees the match's
+  // objects there (removeHavokSystem and more), outside the tracked regions. Re-run after a
+  // gameplay-only load, that frame frees them a second time and the game reads a cleared pointer.
+  // The quit only comes from the pause menu, so while the menu is open the whole machine is saved.
+  if (!IsMatchLive(system) || IsMatchPaused(system))
     return false;
   // The file thread (gfFileIOThread) loads into tracked heaps while its own state is untracked,
   // so a gameplay-only load in the middle of a file request leaves the two out of step. The
