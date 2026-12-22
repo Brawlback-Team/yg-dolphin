@@ -418,6 +418,21 @@
       "0x804954D8",
       "0x108",
       "gfHomeMenu and its allocator (*0x805A0090): file request, load state and Network heap buffers; reloaded at each unpause"
+    ],
+    [
+      "0x8049DEC8",
+      "0x4",
+      "Havok system (removeHavokSystem's object, in the Physics heap): cleared in the frame that ends a match"
+    ],
+    [
+      "0x805A0EA0",
+      "0x54",
+      "Havok statics: pointers into the Physics heap, cleared in the frame that ends a match"
+    ],
+    [
+      "0x805A0F38",
+      "0xC",
+      "Havok statics, second part"
     ]
   ],
   "remove": [
