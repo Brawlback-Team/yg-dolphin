@@ -111,6 +111,24 @@ TEST_F(GameplayRegions, AMatchStillLoadingIsNotLive)
   EXPECT_FALSE(Rollback::IsMatchLive(m_system));
 }
 
+// The session key holds a hash of the region set file, byte for byte. With CRLF line ends in a
+// Windows checkout and LF in a Linux one, the two builds made different keys and could not join
+// each other, so .gitattributes gives the file LF everywhere. A checkout older than that rule keeps
+// its CRLF copy until the file is checked out again: this fails there.
+TEST(GameplayRegionsKey, TheShippedSetHasLfLineEnds)
+{
+  const auto sys = std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys";
+  for (const auto& entry : std::filesystem::directory_iterator(sys / "Rollback"))
+  {
+    if (entry.path().extension() != ".json")
+      continue;
+    std::string text;
+    ASSERT_TRUE(File::ReadFileToString(entry.path().string(), text)) << entry.path();
+    EXPECT_FALSE(text.empty()) << entry.path();
+    EXPECT_EQ(text.find('\r'), std::string::npos) << entry.path();
+  }
+}
+
 // The desync check in a match: a difference in any of these must change the hash.
 TEST_F(GameplayRegions, TheStateHashSeesEveryPartOfTheMatch)
 {
