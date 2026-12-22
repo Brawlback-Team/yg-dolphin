@@ -156,6 +156,7 @@ with the same value meet):
 | `ORCA_TEST_RNG_SEED` | The seed every history's game starts from in a dev game's room ([Random numbers](#random-numbers)). |
 | `ORCA_TEST_HOLD`, `ORCA_TEST_SHADER_WAIT_MS`, `ORCA_TEST_FXC_FLAGS`, `ORCA_TEST_JITWARM_SLOW_US`, `ORCA_JITWARM_SEED`, `ORCA_SHADER_SEED`, `ORCA_JITWARM_LOG`, `ORCA_JITWARM_BUDGET_US` | Knobs for the sections that describe them. |
 | `ORCA_UX_PROBE` | Memory watches, dumps and writes for reverse-engineering game state. |
+| `ORCA_UX_PERF` | `0` hides the overlay's frame meter from the start (the app's `perf` command still sets it). |
 | `ORCA_UX_KIT_DEMO`, `ORCA_UX_SETEND_DEMO`, `ORCA_UX_OVERLAY_DEMO` | Draw overlay elements for design checks. |
 
 ### Orca.app and the disc
@@ -1300,7 +1301,8 @@ rollbacks had 0-1 underflows; at 40 ms 5-32, at 32 ms 174. Sound trails the pict
 - **SI relatch.** The game reads its pads from the SI input buffers, which the SI's last poll filled
   just before the frame hook, so every frame played the previous hook's pads: "delay 2" acted like 3.
   At the end of the frame hook, `SerialInterfaceManager::RelatchInputs` writes each channel's input
-  buffer from the pads just set, leaving the status register alone. It is deterministic: a pure
+  buffer from the pads just set and sets its RDST bit, without which the game keeps the pads it read
+  last (after a rollback the last poll's bit may already be used up). It is deterministic: a pure
   function of the session's pads, applied after the boundary's snapshot was saved or loaded, so every
   load relatches.
 - **V-sync move** (Project+'s "Move v-sync call for Brawl/PM" by hannesmann, Dan Salvato and
