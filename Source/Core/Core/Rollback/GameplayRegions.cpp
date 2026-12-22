@@ -42,11 +42,13 @@ constexpr u32 SCENE_MANAGER_PTR = 0x805A0060u;
 // scMelee's stOperatorRuleMelee, and its isGameSet byte (nonzero once the match is decided).
 constexpr u32 SC_MELEE_RULE = 0x54u;
 constexpr u32 RULE_IS_GAME_SET = 0x74u;
-// scMelee::process counts the scene's load objects that report ready (u8 at +0xD0) up to their
-// number (u8 at +0xD1), from 0 on every pass; the match starts once all of them are.
+// scMelee is the game's match scene. Its process counts the scene's load objects that report ready
+// (u8 at +0xD0) up to their number (u8 at +0xD1), from 0 on every pass; the match starts once all
+// of them are.
 constexpr u32 SC_MELEE_READY = 0xD0u;
 constexpr u32 SC_MELEE_READY_OF = 0xD1u;
-// IfMngr, and the byte its startPauseMenu sets to 1 and exitPauseMenu to 0.
+// IfMngr, the game's interface manager (HUD and pause menu), and its "pause menu open" byte:
+// startPauseMenu sets it to 1 and exitPauseMenu to 0.
 constexpr u32 IF_MNGR_PTR = 0x805A02D0u;
 constexpr u32 IF_MNGR_PAUSE_MENU = 0xA9u;
 // gfFileIOManager (r13-0x442c), its queued-request list, and the list's array (u16 count at +2).
