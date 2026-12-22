@@ -73,12 +73,8 @@ bool HasMatchStarted(Core::System& system);
 // True in match gameplay (started, frame >= 30) before game set.
 bool IsMatchLive(Core::System& system);
 
-// True in scMelee while the pause menu is open.
-bool IsMatchPaused(Core::System& system);
-
-// True when gameplay-only snapshots are safe: the match is live (IsMatchLive), the pause menu is
-// closed (IsMatchPaused), and no file request is queued or in progress unless the file-load hold
-// (FileLoadHold.h) finishes every request first.
+// True when gameplay-only snapshots are safe: the match is live (IsMatchLive), and no file request
+// is queued or in progress unless the file-load hold (FileLoadHold.h) finishes every request first.
 bool CanUseGameplayOnlySnapshots(Core::System& system);
 
 // True when every [address, word] pair reads as that word (a word that cannot be read does not).
