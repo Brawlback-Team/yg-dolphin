@@ -464,5 +464,12 @@
       "0x20",
       "gfFrameBuffer's slot bookkeeping (gfApplication +0x5C): written by GX's draw-done and VI's retrace callbacks"
     ]
+  ],
+  "exclude_with_device_pause": [
+    [
+      "0x805B5014",
+      "0x4",
+      "gfApplication +0x3C: counts video retraces"
+    ]
   ]
 }

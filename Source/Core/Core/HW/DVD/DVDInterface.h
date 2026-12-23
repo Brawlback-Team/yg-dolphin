@@ -156,6 +156,28 @@ public:
   // Direct access to DI for IOS HLE (simpler to implement than how real IOS accesses DI,
   // and lets us skip encrypting/decrypting in some cases)
   void ExecuteCommand(ReplyType reply_type);
+
+  // Orca (Core/Rollback/DevicePause.h): what the drive holds and when it read it, in
+  // Rollback::DevicePause::DiscTicks. Decides how long the next read takes.
+  struct ReadBuffer
+  {
+    u64 start_time = 0;
+    u64 end_time = 0;
+    u64 start_offset = 0;
+    u64 end_offset = 0;
+  };
+  ReadBuffer GetReadBuffer() const
+  {
+    return {m_read_buffer_start_time, m_read_buffer_end_time, m_read_buffer_start_offset,
+            m_read_buffer_end_offset};
+  }
+  void SetReadBuffer(const ReadBuffer& buffer)
+  {
+    m_read_buffer_start_time = buffer.start_time;
+    m_read_buffer_end_time = buffer.end_time;
+    m_read_buffer_start_offset = buffer.start_offset;
+    m_read_buffer_end_offset = buffer.end_offset;
+  }
   void PerformDecryptingRead(u32 position, u32 length, u32 output_address,
                              const DiscIO::Partition& partition, ReplyType reply_type);
 

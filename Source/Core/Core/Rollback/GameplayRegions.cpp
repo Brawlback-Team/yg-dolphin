@@ -177,6 +177,8 @@ struct RegionSetSpec
   std::vector<VirtRange> add;
   std::vector<VirtRange> remove;
   std::vector<VirtRange> exclude;
+  // Counters the video interface keeps: with DevicePause they count on, as the interface does.
+  std::vector<VirtRange> exclude_with_device_pause;
   // [address, word]: code the set depends on (a game patch). Without every word in RAM the match
   // keeps whole-machine snapshots.
   std::vector<std::pair<u32, u32>> require_words;
@@ -297,7 +299,8 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
     spec.sound_group_table = v->get<bool>();
 
   if (!ParseRangeArray(get("add"), &spec.add) || !ParseRangeArray(get("remove"), &spec.remove) ||
-      !ParseRangeArray(get("exclude"), &spec.exclude))
+      !ParseRangeArray(get("exclude"), &spec.exclude) ||
+      !ParseRangeArray(get("exclude_with_device_pause"), &spec.exclude_with_device_pause))
   {
     ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid range entry in {}", path);
     return std::nullopt;
@@ -683,6 +686,11 @@ std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& syst
     AppendPhysRange(&holes, r);
   for (const auto& r : spec->exclude)
     AppendPhysRange(&holes, r);
+  if (DevicePause::Enabled())
+  {
+    for (const auto& r : spec->exclude_with_device_pause)
+      AppendPhysRange(&holes, r);
+  }
   for (const auto& h : heaps)
   {
     if (std::find(spec->remove_heaps.begin(), spec->remove_heaps.end(), h.name) !=

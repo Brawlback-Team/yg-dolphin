@@ -757,7 +757,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
       ppc.spr[kGameplaySPRs[i]] = slot->cpu_regs.spr[i];
     ppc.pc = slot->cpu_regs.pc;
     ppc.npc = slot->cpu_regs.npc;
-    DevicePause::Begin(system);
+    DevicePause::Begin(system, frame);
     // The clock goes on from where it was at the save (Slot::CpuRegs::time_base).
     auto& timing = system.GetCoreTiming();
     timing.SetFakeTBStartValue(slot->cpu_regs.time_base);

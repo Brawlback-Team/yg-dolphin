@@ -405,6 +405,9 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
     return false;
   case Action::Run:
     set_thread(true);
+    // Its sleep dates from its last hold, which a machine that rolled back ran more than once.
+    if (layout.wake && DevicePause::Enabled())
+      WakeFileThread(guard, *layout.wake);
     return false;
   case Action::StartHold:
   {

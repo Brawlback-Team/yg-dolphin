@@ -39,6 +39,7 @@
 #include "Core/IOS/IOS.h"
 #include "Core/Movie.h"
 #include "Core/Orca/Profile.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/System.h"
 
 #include "DiscIO/Blob.h"
@@ -1369,8 +1370,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
   // faster than on real hardware, and if there's too much latency in the wrong
   // places, the video before the save-file select screen lags.
 
-  auto& core_timing = m_system.GetCoreTiming();
-  const u64 current_time = core_timing.GetTicks();
+  const u64 current_time = Rollback::DevicePause::DiscTicks(m_system);
   const u32 ticks_per_second = m_system.GetSystemTimers().GetTicksPerSecond();
   auto& dvd_thread = m_system.GetDVDThread();
   const bool wii_disc = dvd_thread.GetDiscType() == DiscIO::Platform::WiiDisc;
@@ -1495,7 +1495,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
         // should actually happen before reading data from the disc.
 
         const double time_after_seek =
-            (core_timing.GetTicks() + ticks_until_completion) / ticks_per_second;
+            (current_time + ticks_until_completion) / ticks_per_second;
         ticks_until_completion += ticks_per_second * DVDMath::CalculateRotationalLatency(
                                                          dvd_offset, time_after_seek, wii_disc);
 

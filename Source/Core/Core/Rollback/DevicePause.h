@@ -28,15 +28,18 @@ namespace Rollback::DevicePause
 // that names the game's VIWaitForRetrace.
 bool Enabled();
 
-// At every frame boundary: hooks the game's VIWaitForRetrace once the game is in RAM.
+// At every frame boundary, after a file load held there: hooks the game's VIWaitForRetrace once the
+// game is in RAM, and gives a re-run frame the clock its first run had.
 void OnBoundary(const Core::CPUThreadGuard& guard);
+// The clock the disc drive's seeks and buffer go by: the time base, in CPU ticks, which stays equal
+// between machines. A file load in a re-run runs the devices again, so their own clock does not.
+u64 DiscTicks(Core::System& system);
 // The hook. During a pause no retrace comes, so the wait returns at once.
 void OnRetraceWait(const Core::CPUThreadGuard& guard);
 
-// A gameplay-only load is about to set the time base back. During a pause: the pause goes on.
-void Begin(Core::System& system);
-// A frame's first run has ended the way it will be saved, or a re-run is about to be. The re-run
-// frame starts on the time base its first run started on.
+// A gameplay-only load of `frame` is about to set the time base back. During a pause: it goes on.
+void Begin(Core::System& system, s64 frame);
+// `frame` is about to be saved. On its first run, notes the clock it starts on.
 void OnSave(Core::System& system, s64 frame);
 // The re-run has caught up (or cannot go on without the devices: `why`). No-op without a pause.
 void End(Core::System& system, const char* why = nullptr);
@@ -45,7 +48,7 @@ void Forget(Core::System& system);
 // A frame has run far longer than any does (called by CoreTiming).
 void OnStuck(Core::System& system);
 
-// A file load holds the game in a re-run (FileLoadHold.h): the devices run until it is released.
+// A file load holds the game (FileLoadHold.h). In a re-run the devices run until it is released.
 void HoldStarted(Core::System& system);
 void HoldReleased(Core::System& system);
 
