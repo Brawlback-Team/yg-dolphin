@@ -529,6 +529,7 @@ The header documents every knob; the main ones:
 | `YG_KEYFRAME_TEST` | Capture and load a drop-in keyframe, then check 30 re-run frames. |
 | `YG_PADREC=<file>`, `YG_LOOPBACK=<file>` | Record pads and checksums, then replay them through a real session with a late virtual remote (`_LAG`, `_JITTER`, `_SPIKE`, ...). |
 | `YG_THROTTLE=1` | Run in real time instead of unthrottled. |
+| `YG_PAUSE_DEVICES=1` | With gameplay-only snapshots: the devices stand still while a rollback runs its frames again, so machines with different rollbacks keep the same clocks (`Rollback/DevicePause.h`). Off by default; a profile turns it on with `PauseDevices = 1`. It is part of the compatibility key. |
 | `YG_SCENES=1`, `YG_RESULTS=1` | Log scene changes and each game's result. |
 | `YG_SHOT_EVERY`, `YG_SHOT_AT`, `YG_DUMP_FRAMES_FROM/_TO` | Screenshots and frame dumps. |
 | `YG_CLEARJIT_AT`, `YG_JITCODE_LOG`, `YG_JITCODE_CENSUS`, `YG_WATCH` | JIT history diagnostics ([Code the JIT doesn't see](#code-the-jit-doesnt-see)). |

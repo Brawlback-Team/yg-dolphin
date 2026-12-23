@@ -553,12 +553,14 @@ void SerialInterfaceManager::UpdateDevices()
   NetPlay::SetSIPollBatching(false);
 }
 
-void SerialInterfaceManager::RelatchInputs()
+void SerialInterfaceManager::RelatchInputs(bool mark_new)
 {
   // Orca: the game reads each channel's buffer a few ms after the frame hook, when the poll just
   // before the hook set RDST. Writing the buffer here, without touching status bits or interrupts,
   // puts this frame's session pads into that read. See ORCA.md, "Input latency".
-  // Verified for Brawl and Project+ only: a new game must be checked to read RDST the same way.
+  // `mark_new`: also set RDST, for a boundary that no poll came before
+  // (Core/Rollback/DevicePause.h). Verified for Brawl and Project+ only: a new game must be checked
+  // to read RDST the same way.
   for (u32 i = 0; i != MAX_SI_CHANNELS; ++i)
   {
     u32 hi = 0, lo = 0;
@@ -568,6 +570,8 @@ void SerialInterfaceManager::RelatchInputs()
     m_channel[i].in_hi.hex = hi;
     m_channel[i].in_lo.hex = lo;
     m_channel[i].in_hi.ERRLATCH = errlatch;
+    if (mark_new)
+      m_status_reg.hex |= GetRDSTBit(i);
   }
 }
 

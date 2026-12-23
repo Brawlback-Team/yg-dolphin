@@ -893,6 +893,8 @@ std::optional<Profile> LoadProfileFrom(const std::string& sys_directory, const s
         profile.gameplay_only = number;
       else if (key == "SkipGuestRender")
         profile.skip_guest_render = number;
+      else if (key == "PauseDevices")
+        profile.pause_devices = number;
       else if (key == "MinDelay" && (number < 1 || number > 6))
         return fail("MinDelay must be 1 to 6 frames");
       else if (key == "MinDelay")

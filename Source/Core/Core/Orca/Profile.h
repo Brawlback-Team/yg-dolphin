@@ -65,6 +65,7 @@ struct Profile
   // environment variables YG_GAMEPLAY_ONLY and YG_SKIP_GUEST_RENDER win over them.
   u32 gameplay_only = 0;
   u32 skip_guest_render = 0;
+  u32 pause_devices = 0;
   // The lowest input delay, in frames (1-6), an online session picks from ping (Rollback/OnlineMatch.h
   // HeldDelay). A delay the player chose may be lower.
   u32 min_delay = 1;

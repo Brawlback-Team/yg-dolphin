@@ -49,6 +49,7 @@
 #include "Core/PowerPC/MMU.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/CssReload.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Loopback.h"
@@ -1666,6 +1667,8 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   if (!s_loopback && !RingPort::Active())
   {
     const bool resim = s_frame <= s_max_frame && !s_render_reruns;
+    if (!resim)
+      DevicePause::End(system);
     SetResimulating(resim);
     SetResimIntermediate(resim && s_frame < s_max_frame);
     if (!resim && s_bench_ref)

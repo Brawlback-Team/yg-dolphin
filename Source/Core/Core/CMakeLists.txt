@@ -759,6 +759,8 @@ add_library(core
   Rollback/Cow.h
   Rollback/CssReload.cpp
   Rollback/CssReload.h
+  Rollback/DevicePause.cpp
+  Rollback/DevicePause.h
   Rollback/Diag.cpp
   Rollback/Diag.h
   Rollback/EarlyInput.cpp

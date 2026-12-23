@@ -17,6 +17,7 @@
 #include "Core/Orca/Profile.h"
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/Session/Replay.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/GameplayRegions.h"
@@ -109,6 +110,7 @@ RingPort::~RingPort()
   if (s_active == this)
     s_active = nullptr;
   m_ring.Reset(m_system);
+  DevicePause::End(m_system);
   Rollback::SetResimulating(false);
   Rollback::SetResimIntermediate(false);
   GuestRenderSkip::Forget();
@@ -267,6 +269,8 @@ void RingPort::SetResimulating(bool resimulating)
 {
   // While re-running, emulation is unthrottled, rendering is skipped and audio is dropped.
   m_resimulating = resimulating;
+  if (!resimulating)
+    DevicePause::End(m_system);
   Rollback::SetResimulating(resimulating || m_catching_up);
   if (!resimulating && m_reference_before_load)
   {

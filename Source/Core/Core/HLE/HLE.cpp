@@ -21,6 +21,7 @@
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/PPCSymbolDB.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/SoundLedger.h"
 #include "Core/System.h"
 
@@ -30,7 +31,7 @@ namespace HLE
 static std::map<u32, u32> s_hooked_addresses;
 
 // clang-format off
-constexpr std::array<Hook, 29> os_patches{{
+constexpr std::array<Hook, 30> os_patches{{
     // Placeholder, os_patches[0] is the "non-existent function" index
     {"FAKE_TO_SKIP_0",               HLE_Misc::UnimplementedFunction,       HookType::Replace, HookFlag::Generic},
 
@@ -72,6 +73,8 @@ constexpr std::array<Hook, 29> os_patches{{
     {"OrcaSoundPrepare",             Rollback::GuestSounds::OnPrepare,      HookType::Start,   HookFlag::Fixed},
     {"OrcaSoundStarted",             Rollback::GuestSounds::OnStarted,      HookType::Start,   HookFlag::Fixed},
     {"OrcaSoundUpdate",              Rollback::GuestSounds::OnUpdate,       HookType::Start,   HookFlag::Fixed},
+    // Orca rollback: the game's wait for the video retrace (Core/Rollback/DevicePause.h)
+    {"OrcaRetraceWait",              Rollback::DevicePause::OnRetraceWait,  HookType::Start,   HookFlag::Fixed},
 }};
 // clang-format on
 
@@ -348,6 +351,6 @@ bool NeedsExactTime(u32 hook_index)
   if (hook_index >= os_patches.size())
     return false;
   const std::string_view name = os_patches[hook_index].name;
-  return name == "OrcaFrameBoundary" || name.starts_with("OrcaSound");
+  return name == "OrcaFrameBoundary" || name == "OrcaRetraceWait" || name.starts_with("OrcaSound");
 }
 }  // namespace HLE

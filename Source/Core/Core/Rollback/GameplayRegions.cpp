@@ -24,6 +24,7 @@
 #include "Core/HW/Memmap.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/CssReload.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/System.h"
 
 namespace Rollback
@@ -491,7 +492,7 @@ std::string GameplayKeyPart()
   // frames.
   return fmt::format("|gameplay={:016x}{}", XXH3_64bits(contents.data(), contents.size()),
                      FileLoadHold::Enabled() ? "" : "|filehold=0") +
-         CssReload::KeyPart();
+         (DevicePause::Enabled() ? "|pause=1" : "") + CssReload::KeyPart();
 }
 
 u32 CurrentMeleeGameFrame(Core::System& system)

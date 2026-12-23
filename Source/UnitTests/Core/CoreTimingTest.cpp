@@ -393,3 +393,46 @@ TEST(CoreTiming, Overclocking)
   Config::SetCurrent(Config::MAIN_OVERCLOCK, 1.0f);
   AdvanceAndCheck(system, 4, MAX_SLICE_LENGTH);
 }
+
+// Orca: a rollback sets the devices' events aside while it runs frames again (DevicePause.h).
+TEST(CoreTiming, EventsSetAsideGoOnAsIfNoTimeHadPassed)
+{
+  auto& system = Core::System::GetInstance();
+
+  ScopeInit guard(system);
+  ASSERT_TRUE(guard.UserDirectoryExists());
+
+  auto& core_timing = system.GetCoreTiming();
+  auto& ppc_state = system.GetPPCState();
+
+  CoreTiming::EventType* cb_a = core_timing.RegisterEvent("callbackA", CallbackTemplate<0>);
+  CoreTiming::EventType* cb_b = core_timing.RegisterEvent("callbackB", CallbackTemplate<1>);
+  CoreTiming::EventType* cb_c = core_timing.RegisterEvent("callbackC", CallbackTemplate<2>);
+  CoreTiming::EventType* cb_d = core_timing.RegisterEvent("callbackD", CallbackTemplate<3>);
+
+  // Enter slice 0
+  core_timing.Advance();
+  core_timing.ScheduleEvent(100, cb_a, CB_IDS[0]);
+  core_timing.ScheduleEvent(400, cb_c, CB_IDS[2]);
+  const u64 start = core_timing.GetTicks();
+
+  core_timing.SetEventsAside([](const char* name) { return std::string(name) == "callbackB"; });
+  core_timing.SetAsideLimit(1'000'000);
+  // B runs during the pause. D is only scheduled in it, and C is taken back.
+  core_timing.ScheduleEvent(50, cb_b, CB_IDS[1]);
+  core_timing.ScheduleEvent(300, cb_d, CB_IDS[3]);
+  core_timing.RemoveEvent(cb_c);
+  AdvanceAndCheck(system, 1, MAX_SLICE_LENGTH);
+  // A's time comes and goes.
+  s_callbacks_ran_flags = 0;
+  ppc_state.downcount = 0;
+  core_timing.Advance();
+  EXPECT_TRUE(s_callbacks_ran_flags.none());
+  EXPECT_GT(core_timing.GetTicks(), start + 400);
+
+  core_timing.PutEventsBack();
+  EXPECT_EQ(core_timing.GetTicks(), start);
+  EXPECT_EQ(ppc_state.downcount, 100);
+  AdvanceAndCheck(system, 0, 200);
+  AdvanceAndCheck(system, 3, MAX_SLICE_LENGTH);
+}

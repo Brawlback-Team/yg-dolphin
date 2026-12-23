@@ -20,6 +20,7 @@
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Rollback.h"
 #include "Core/System.h"
@@ -386,6 +387,7 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
   const auto finish = [&](const char* how) {
     PutBack(s.registers, ppc);
     ppc.pc = ppc.npc = hook;
+    DevicePause::HoldReleased(system);
     s_holding.store(false, std::memory_order_relaxed);
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s.started)
@@ -406,6 +408,7 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
     return false;
   case Action::StartHold:
   {
+    DevicePause::HoldStarted(system);
     s.registers = Keep(ppc);
     s.started = std::chrono::steady_clock::now();
     s.requests.clear();

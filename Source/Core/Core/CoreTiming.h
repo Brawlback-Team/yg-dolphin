@@ -162,6 +162,18 @@ public:
   // Pretend that the main CPU has executed enough cycles to reach the next event.
   void Idle();
 
+  // Orca (Core/Rollback/DevicePause.h, CPU thread): sets the queue aside, but for the event types
+  // `runs_on` names. Until PutEventsBack, events of the other types are only added to what is set
+  // aside, as if scheduled at this moment.
+  void SetEventsAside(bool (*runs_on)(const char* event_name));
+  // Sets the tick counter back to that moment, which moves the events left in the queue along, and
+  // the events set aside go on as if no time had passed.
+  void PutEventsBack();
+  // Forgets the events set aside (a state load brings its own).
+  void DropAsideEvents();
+  // DevicePause::OnStuck is called if `cycles` from now events are still set aside.
+  void SetAsideLimit(s64 cycles) { m_aside_deadline = static_cast<s64>(GetTicks()) + cycles; }
+
   // Clear all pending events. This should ONLY be done on exit or state load.
   void ClearPendingEvents();
 
@@ -213,6 +225,11 @@ private:
   // erase arbitrary events (RemoveEvent()) regardless of the queue order. These aren't accommodated
   // by the standard adaptor class.
   std::vector<Event> m_event_queue;
+  // Not saved: a whole-machine save ends the pause first.
+  std::vector<Event> m_aside_events;
+  bool (*m_aside_runs_on)(const char*) = nullptr;  // set while events are set aside
+  s64 m_aside_ticks = 0;
+  s64 m_aside_deadline = 0;
   u64 m_event_fifo_id = 0;
   std::mutex m_ts_write_lock;
 

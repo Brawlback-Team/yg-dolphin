@@ -1,0 +1,61 @@
+// Copyright 2026 Brawlback Team
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Devices stand still while a rollback to a gameplay-only snapshot runs its frames again.
+//
+// Such a snapshot holds the match's memory, not the devices (video, sound, disc, IOS), so those are
+// not rewound. Left running, they move on by one video frame for every frame that is run again, and
+// two machines with different rollbacks drift apart: after the match a file is ready a frame
+// earlier on one of them, and clock reads differ. So the load sets the devices' events aside, the
+// re-run frames do not wait for the video retrace, and the end puts the clocks and the events back
+// as they were before the load.
+//
+// Every machine of a session must have the same setting (GameplayKeyPart).
+
+#pragma once
+
+#include "Common/CommonTypes.h"
+
+namespace Core
+{
+class CPUThreadGuard;
+class System;
+}  // namespace Core
+
+namespace Rollback::DevicePause
+{
+// PauseDevices in the profile or YG_PAUSE_DEVICES=1, with gameplay-only snapshots and a region set
+// that names the game's VIWaitForRetrace.
+bool Enabled();
+
+// At every frame boundary: hooks the game's VIWaitForRetrace once the game is in RAM.
+void OnBoundary(const Core::CPUThreadGuard& guard);
+// The hook. During a pause no retrace comes, so the wait returns at once.
+void OnRetraceWait(const Core::CPUThreadGuard& guard);
+
+// A gameplay-only load is about to set the time base back. During a pause: the pause goes on.
+void Begin(Core::System& system);
+// A frame's first run has ended the way it will be saved, or a re-run is about to be. The re-run
+// frame starts on the time base its first run started on.
+void OnSave(Core::System& system, s64 frame);
+// The re-run has caught up (or cannot go on without the devices: `why`). No-op without a pause.
+void End(Core::System& system, const char* why = nullptr);
+// A whole-machine load has replaced the clocks and the events.
+void Forget(Core::System& system);
+// A frame has run far longer than any does (called by CoreTiming).
+void OnStuck(Core::System& system);
+
+// A file load holds the game in a re-run (FileLoadHold.h): the devices run until it is released.
+void HoldStarted(Core::System& system);
+void HoldReleased(Core::System& system);
+
+// The re-run took the pads' "new data" bits and no poll sets them again: true at the boundaries
+// that have to.
+bool TakePadsDue();
+
+// `ticks` without its whole video fields, to the nearest: from -field / 2 to field / 2.
+s64 WithoutWholeFields(s64 ticks, s64 field);
+// Whether an event of this type goes on during a pause: the emulated GPU's, which the game's frame
+// waits for (GXDrawDone).
+bool RunsDuringPause(const char* event_name);
+}  // namespace Rollback::DevicePause
