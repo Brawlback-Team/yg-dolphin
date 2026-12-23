@@ -31,9 +31,14 @@ bool Enabled();
 // At every frame boundary, after a file load held there: hooks the game's VIWaitForRetrace once the
 // game is in RAM, and gives a re-run frame the clock its first run had.
 void OnBoundary(const Core::CPUThreadGuard& guard);
-// The clock the disc drive's seeks and buffer go by: the time base, in CPU ticks, which stays equal
-// between machines. A file load in a re-run runs the devices again, so their own clock does not.
-u64 DiscTicks(Core::System& system);
+// Where a file request that the file thread began in video field `start_field` and finished at
+// `now` (device ticks) is reported as finished: in the middle of the first later field it fits in.
+// The work inside a frame differs a little between machines after a match with rollbacks; a load
+// that ended near a retrace could otherwise end a frame apart on two of them.
+s64 FileDoneAt(s64 start_field, s64 now, s64 field);
+// The hooks at both ends of the file thread's work on a request (FileLoadHold::Layout::Finish).
+void OnFileStart(const Core::CPUThreadGuard& guard);
+void OnFileDone(const Core::CPUThreadGuard& guard);
 // The hook. During a pause no retrace comes, so the wait returns at once.
 void OnRetraceWait(const Core::CPUThreadGuard& guard);
 

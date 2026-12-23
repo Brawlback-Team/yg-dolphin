@@ -160,8 +160,8 @@ struct Saved
   std::shared_ptr<MachineImage> image;
 };
 
-// "|cssreload=0" while YG_CSS_RELOAD=0, else empty: a peer that does not reload is out of step after
-// the first match.
+// "|cssreload=" and the value of YG_CSS_RELOAD where that is not the default, else empty: a peer
+// that does not reload is out of step with one that does after the first match.
 std::string KeyPart();
 
 // Runs the tracker on a machine: reads the facts from guest RAM, takes and keeps the CSS images,
@@ -176,7 +176,8 @@ public:
   Reloader(const Reloader&) = delete;
   Reloader& operator=(const Reloader&) = delete;
 
-  // On for Brawl/P+ (PPLUS321) with gameplay-only snapshots; YG_CSS_RELOAD=0 turns it off.
+  // On for Project+ (PPLUS321) with gameplay-only snapshots. Off with YG_CSS_RELOAD=0, and with
+  // DevicePause unless YG_CSS_RELOAD=1.
   static bool Wanted();
 
   // At the frame boundary, before frame n runs, with the first byte of each seat's wire pad for n.

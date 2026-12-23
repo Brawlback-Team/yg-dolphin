@@ -31,7 +31,7 @@ namespace HLE
 static std::map<u32, u32> s_hooked_addresses;
 
 // clang-format off
-constexpr std::array<Hook, 30> os_patches{{
+constexpr std::array<Hook, 32> os_patches{{
     // Placeholder, os_patches[0] is the "non-existent function" index
     {"FAKE_TO_SKIP_0",               HLE_Misc::UnimplementedFunction,       HookType::Replace, HookFlag::Generic},
 
@@ -75,6 +75,8 @@ constexpr std::array<Hook, 30> os_patches{{
     {"OrcaSoundUpdate",              Rollback::GuestSounds::OnUpdate,       HookType::Start,   HookFlag::Fixed},
     // Orca rollback: the game's wait for the video retrace (Core/Rollback/DevicePause.h)
     {"OrcaRetraceWait",              Rollback::DevicePause::OnRetraceWait,  HookType::Start,   HookFlag::Fixed},
+    {"OrcaFileStart",                Rollback::DevicePause::OnFileStart,    HookType::Start,   HookFlag::Fixed},
+    {"OrcaFileDone",                 Rollback::DevicePause::OnFileDone,     HookType::Start,   HookFlag::Fixed},
 }};
 // clang-format on
 
@@ -351,6 +353,7 @@ bool NeedsExactTime(u32 hook_index)
   if (hook_index >= os_patches.size())
     return false;
   const std::string_view name = os_patches[hook_index].name;
-  return name == "OrcaFrameBoundary" || name == "OrcaRetraceWait" || name.starts_with("OrcaSound");
+  return name == "OrcaFrameBoundary" || name == "OrcaRetraceWait" || name.starts_with("OrcaFile") ||
+         name.starts_with("OrcaSound");
 }
 }  // namespace HLE

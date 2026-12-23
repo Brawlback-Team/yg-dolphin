@@ -1370,7 +1370,8 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
   // faster than on real hardware, and if there's too much latency in the wrong
   // places, the video before the save-file select screen lags.
 
-  const u64 current_time = Rollback::DevicePause::DiscTicks(m_system);
+  auto& core_timing = m_system.GetCoreTiming();
+  const u64 current_time = core_timing.GetTicks();
   const u32 ticks_per_second = m_system.GetSystemTimers().GetTicksPerSecond();
   auto& dvd_thread = m_system.GetDVDThread();
   const bool wii_disc = dvd_thread.GetDiscType() == DiscIO::Platform::WiiDisc;
@@ -1394,7 +1395,9 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
   dvd_offset = Common::AlignDown(dvd_offset, DVD_ECC_BLOCK_SIZE);
   const u64 first_block = dvd_offset;
 
-  if (Config::Get(Config::MAIN_FAST_DISC_SPEED))
+  // With DevicePause no seeks: which file a seek of several video fields falls on can turn on a
+  // fraction of a frame, which differs between machines after a match with rollbacks.
+  if (Config::Get(Config::MAIN_FAST_DISC_SPEED) || Rollback::DevicePause::Enabled())
   {
     // The SUDTR setting makes us act as if all reads are buffered
     buffer_start = std::numeric_limits<u64>::min();
@@ -1495,7 +1498,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
         // should actually happen before reading data from the disc.
 
         const double time_after_seek =
-            (current_time + ticks_until_completion) / ticks_per_second;
+            (core_timing.GetTicks() + ticks_until_completion) / ticks_per_second;
         ticks_until_completion += ticks_per_second * DVDMath::CalculateRotationalLatency(
                                                          dvd_offset, time_after_seek, wii_disc);
 

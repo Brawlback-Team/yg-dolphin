@@ -17,6 +17,7 @@
 #include "Core/Orca/Games/Brawl/OnlineMenu.h"
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/System.h"
 #include "InputCommon/GCPadStatus.h"
@@ -235,7 +236,11 @@ u16 MaskedButtons(int port)
 
 std::string KeyPart()
 {
-  return Orca::GetEnv("YG_CSS_RELOAD") == "0" ? "|cssreload=0" : "";
+  const auto set = Orca::GetEnv("YG_CSS_RELOAD");
+  if (set == "0")
+    return "|cssreload=0";
+  // The default without DevicePause.
+  return set == "1" && DevicePause::Enabled() ? "|cssreload=1" : "";
 }
 
 Saved Reloader::Save() const
@@ -260,7 +265,10 @@ void Reloader::Load(const Saved& saved)
 
 bool Reloader::Wanted()
 {
-  if (!KeyPart().empty() || !GameplayOnlyEnabled())
+  if (Orca::GetEnv("YG_CSS_RELOAD") == "0" || !GameplayOnlyEnabled())
+    return false;
+  // With it the peers stay in step after a match, and the game keeps its results (the crown).
+  if (DevicePause::Enabled() && Orca::GetEnv("YG_CSS_RELOAD") != "1")
     return false;
   const Orca::Profile* profile = Orca::ActiveProfile();
   return profile && profile->game_id == "PPLUS321";

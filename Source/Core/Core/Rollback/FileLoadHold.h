@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -76,6 +77,22 @@ struct Layout
     u32 system_time_bias = 0;
   };
   std::optional<Wake> wake;
+
+  // Optional ("finish" block, needed by DevicePause): the file thread's code around one request.
+  struct Finish
+  {
+    // Where it begins (the request in r4) and where the request is done (in r31), and the code
+    // words there.
+    u32 start = 0;
+    u32 start_word = 0;
+    u32 done = 0;
+    u32 done_word = 0;
+    // OSSleepTicks.
+    u32 sleep = 0;
+    // A byte of the request the game leaves alone (DevicePause::OnFileStart).
+    u32 mark = 0;
+  };
+  std::optional<Finish> finish;
 };
 
 // Parses a "file_load_hold" block; nullopt if a field is missing or out of range.
@@ -122,7 +139,11 @@ enum class Action
 class Machine
 {
 public:
-  explicit Machine(int limit_waits) : m_limit(limit_waits) {}
+  explicit Machine(int limit_waits, bool fixed_lengths = false)
+      : m_limit(limit_waits), m_fixed_lengths(fixed_lengths)
+  {
+  }
+  void SetFixedLengths(bool on) { m_fixed_lengths = on; }
   // `active`: S applies at this boundary (a live match with gameplay-only snapshots). `pending`: a
   // request is not finished. `back_from_wait`: this hook call is a held wait returning.
   Action Step(bool active, bool pending, bool back_from_wait);
@@ -134,6 +155,7 @@ public:
 
 private:
   int m_limit;
+  bool m_fixed_lengths;
   bool m_holding = false;
   int m_waits = 0;
   // This machine put the thread to sleep and has not let it run since.
@@ -143,6 +165,10 @@ private:
 
 // Video frames a hold may last (10 s of emulated time) before it gives up.
 constexpr int HOLD_LIMIT_WAITS = 600;
+// With DevicePause a hold ends only after one of these numbers of waits (past the last: at any).
+// The same load can finish on either side of a retrace on two machines, and both must wait as long.
+constexpr std::array<int, 5> HOLD_LENGTHS{2, 4, 8, 16, 48};
+bool MayEndHold(int waits);
 
 // The hold is configured: gameplay-only snapshots on, the region set has a "file_load_hold" block,
 // the profile has a frame hook, and the kill switch YG_FILE_HOLD=0 is not set. Peers must agree

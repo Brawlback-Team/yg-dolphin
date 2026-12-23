@@ -495,7 +495,7 @@ std::string GameplayKeyPart()
   // frames.
   return fmt::format("|gameplay={:016x}{}", XXH3_64bits(contents.data(), contents.size()),
                      FileLoadHold::Enabled() ? "" : "|filehold=0") +
-         (DevicePause::Enabled() ? "|pause=1" : "") + CssReload::KeyPart();
+         (DevicePause::Enabled() ? "|pause=2" : "") + CssReload::KeyPart();
 }
 
 u32 CurrentMeleeGameFrame(Core::System& system)
@@ -770,6 +770,26 @@ u64 GameplayStateHash(Core::System& system)
     }
   }
   return XXH3_64bits(words, sizeof(words));
+}
+
+u64 MenuStateHash(Core::System& system)
+{
+  const GuestReader g(system.GetMemory());
+  u64 hash = GameplayStateHash(system);
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto name_ptr = scene ? g.Ptr32(*scene) : std::nullopt;
+  if (const auto name = name_ptr ? g.CStr(*name_ptr, 40) : std::nullopt)
+    hash = XXH3_64bits_withSeed(name->data(), name->size(), hash);
+  for (const auto& heap : ReadHeapTable(g))
+  {
+    if (heap.name != "GameGlobal" && heap.name != "GlobalMode")
+      continue;
+    const u32 size = heap.end - heap.start;
+    if (const u8* const data = g.Ptr(heap.start, size))
+      hash = XXH3_64bits_withSeed(data, size, hash);
+  }
+  return hash;
 }
 
 // Adapted from Brawl Online's ResimHide by Sarah Ohlin (GPL-2.0-or-later):

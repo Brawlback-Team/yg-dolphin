@@ -277,10 +277,23 @@ bool UsesGameplayChecksum(Core::System& system)
   return GameplayOnlyEnabled() && IsInMeleeGameplay(system, 30);
 }
 
-u64 JoinChecksum(Core::System& system)
+namespace
+{
+// The checksum of the game's state, when all of RAM is not comparable.
+std::optional<u64> StateChecksum(Core::System& system)
 {
   if (UsesGameplayChecksum(system))
     return GameplayStateHash(system);
+  if (DevicePause::Enabled() && !CssReload::Reloader::Wanted())
+    return MenuStateHash(system);
+  return std::nullopt;
+}
+}  // namespace
+
+u64 JoinChecksum(Core::System& system)
+{
+  if (const auto hash = StateChecksum(system))
+    return *hash;
   auto& memory = system.GetMemory();
   return RamChecksum({memory.GetRAM(), memory.GetRamSize()},
                      {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
@@ -512,8 +525,10 @@ bool SnapshotRing::Save(Core::System& system, s64 frame, bool may_switch)
   Forget(slot);
   slot->gameplay_only = false;
   slot->gameplay_hash.reset();
-  if (m_gameplay_mode || UsesGameplayChecksum(system))
+  if (m_gameplay_mode)
     slot->gameplay_hash = GameplayStateHash(system);
+  else
+    slot->gameplay_hash = StateChecksum(system);
 
   const auto ms = [](auto from, auto to) {
     return std::chrono::duration<double, std::milli>(to - from).count();

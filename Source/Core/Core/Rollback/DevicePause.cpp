@@ -11,7 +11,6 @@
 #include "Core/Core.h"
 #include "Core/CoreTiming.h"
 #include "Core/HLE/HLE.h"
-#include "Core/HW/DVD/DVDInterface.h"
 #include "Core/HW/SystemTimers.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Orca/Profile.h"
@@ -29,6 +28,8 @@ namespace
 constexpr u32 WAIT_WORD = 0x9421FFF0;
 // Longer than any frame that does not wait for a device.
 constexpr s64 STUCK_FIELDS = 4;
+// A request's mark is the video field it began in, modulo this, plus 1.
+constexpr s64 MARKS = 255;
 
 struct Pause
 {
@@ -48,9 +49,6 @@ struct Hold
 {
   // Video fields it took; 0: there was none.
   s64 fields = 0;
-  // The time base and the disc drive's buffer when it began.
-  u64 time_base = 0;
-  DVD::DVDInterface::ReadBuffer disc;
 };
 
 struct FrameClock
@@ -71,10 +69,6 @@ Hold s_hold;
 Hold s_next_hold;
 Hold s_live_hold;
 bool s_hold_in_pause = false;
-// The disc drive's buffer before that hold.
-DVD::DVDInterface::ReadBuffer s_live_disc;
-// How far the time base is ahead of the frame that is held.
-u64 s_disc_lag = 0;
 u64 s_hold_ticks = 0;
 
 // The time base in CPU ticks.
@@ -153,15 +147,8 @@ void NextFrame(Core::System& system)
       if (later.frame < s_frame)
         continue;
       later.time_base += ticks;
-      if (later.frame > s_frame)
-        later.hold.time_base += ticks;
     }
     s_pause.time_base += ticks;
-  }
-  else if (s_hold.fields != 0)
-  {
-    // The load of the first run again: the drive is where it was since then.
-    system.GetDVDInterface().SetReadBuffer(s_live_disc);
   }
   clock->hold = s_hold;
   Set(timing, clock->time_base);
@@ -187,13 +174,17 @@ bool RunsDuringPause(const char* event_name)
 bool Enabled()
 {
   return RollbackSwitch("YG_PAUSE_DEVICES", &Orca::Profile::pause_devices) == 1 &&
-         GameplayOnlyEnabled() && FileLoadHoldLayout().has_value();
+         GameplayOnlyEnabled() && FileLoadHoldLayout().has_value() &&
+         FileLoadHoldLayout()->finish.has_value();
 }
 
-u64 DiscTicks(Core::System& system)
+s64 FileDoneAt(s64 start_field, s64 now, s64 field)
 {
-  const auto& timing = system.GetCoreTiming();
-  return Enabled() ? Read(timing) - s_disc_lag : timing.GetTicks();
+  s64 at = (start_field + 1) * field + field / 2;
+  // A little late is on time: the thread's own sleep ends just after.
+  while (at + field / 8 < now)
+    at += field;
+  return at;
 }
 
 void OnBoundary(const Core::CPUThreadGuard& guard)
@@ -211,6 +202,50 @@ void OnBoundary(const Core::CPUThreadGuard& guard)
     return;
   }
   HLE::Patch(guard.GetSystem(), wait, "OrcaRetraceWait");
+  const FileLoadHold::Layout::Finish finish = *FileLoadHoldLayout()->finish;
+  if (PowerPC::MMU::HostRead<u32>(guard, finish.start) == finish.start_word &&
+      PowerPC::MMU::HostRead<u32>(guard, finish.done) == finish.done_word)
+  {
+    HLE::Patch(guard.GetSystem(), finish.start, "OrcaFileStart");
+    HLE::Patch(guard.GetSystem(), finish.done, "OrcaFileDone");
+  }
+}
+
+void OnFileStart(const Core::CPUThreadGuard& guard)
+{
+  auto& system = guard.GetSystem();
+  const FileLoadHold::Layout::Finish finish = *FileLoadHoldLayout()->finish;
+  const u32 mark = system.GetPPCState().gpr[4] + finish.mark;
+  // The byte that ends a path of the greatest length. Nothing else reads it.
+  if (PowerPC::MMU::HostRead<u8>(guard, mark - 1) != 0)
+    return;
+  const u64 field = system.GetCoreTiming().GetTicks() / FieldTicks(system);
+  PowerPC::MMU::HostWrite<u8>(guard, static_cast<u8>(field % MARKS + 1), mark);
+}
+
+void OnFileDone(const Core::CPUThreadGuard& guard)
+{
+  // The game stands still for a hold, which has its own fixed lengths.
+  if (FileLoadHold::Holding())
+    return;
+  auto& system = guard.GetSystem();
+  auto& ppc = system.GetPPCState();
+  const FileLoadHold::Layout::Finish finish = *FileLoadHoldLayout()->finish;
+  const s64 field = FieldTicks(system);
+  const s64 now = static_cast<s64>(system.GetCoreTiming().GetTicks());
+  // 0: no mark, as for the request under way when the hooks landed.
+  const s64 mark = PowerPC::MMU::HostRead<u8>(guard, ppc.gpr[31] + finish.mark);
+  const s64 fields = mark == 0 ? 0 : (now / field % MARKS + 1 - mark + MARKS) % MARKS;
+  const s64 at = FileDoneAt(now / field - fields, now, field);
+  if (at <= now)
+    return;
+  // The thread sleeps until then, and comes back here.
+  const u64 sleep = static_cast<u64>(at - now) / SystemTimers::TIMER_RATIO + 1;
+  ppc.gpr[3] = static_cast<u32>(sleep >> 32);
+  ppc.gpr[4] = static_cast<u32>(sleep);
+  LR(ppc) = finish.done;
+  ppc.pc = ppc.npc = finish.sleep;
+  HLE::g_leave_block_after_hook = 1;
 }
 
 void OnRetraceWait(const Core::CPUThreadGuard& guard)
@@ -248,11 +283,7 @@ void End(Core::System& system, const char* why)
     return;
   // Back at the frame the load was made in, which may not have been saved yet.
   if (!why && !Find(s_frame))
-  {
     s_pause.time_base += (s_hold.fields - s_live_hold.fields) * FieldTicks(system);
-    if (s_hold.fields != 0 && s_hold.fields == s_live_hold.fields)
-      system.GetDVDInterface().SetReadBuffer(s_live_disc);
-  }
   PutBack(system);
   if (why && ++s_early_ends <= 20)
   {
@@ -267,7 +298,6 @@ void Forget(Core::System& system)
   system.GetCoreTiming().DropAsideEvents();
   s_pause = {};
   s_hold_in_pause = false;
-  s_disc_lag = 0;
 }
 
 void OnStuck(Core::System& system)
@@ -279,26 +309,11 @@ void HoldStarted(Core::System& system)
 {
   if (!Enabled())
     return;
-  auto& timing = system.GetCoreTiming();
-  auto& disc = system.GetDVDInterface();
-  s_next_hold = {0, Read(timing), disc.GetReadBuffer()};
+  s_next_hold = {};
   s_hold_in_pause = s_pause.active;
-  if (!s_pause.active)
-  {
-    s_hold_ticks = timing.GetTicks();
-    return;
-  }
-  s_live_disc = disc.GetReadBuffer();
-  // The same load as in the frame's first run takes the same time.
-  const FrameClock* const clock = Find(s_frame + 1);
-  if (const Hold& first = clock ? clock->hold : s_live_hold; first.fields != 0)
-  {
-    s_next_hold = {0, first.time_base, first.disc};
-    disc.SetReadBuffer(s_next_hold.disc);
-  }
-  PutBack(system);
-  s_disc_lag = Read(timing) - s_next_hold.time_base;
-  s_hold_ticks = timing.GetTicks();
+  if (s_pause.active)
+    PutBack(system);
+  s_hold_ticks = system.GetCoreTiming().GetTicks();
 }
 
 void HoldReleased(Core::System& system)
@@ -309,7 +324,6 @@ void HoldReleased(Core::System& system)
   const s64 ran = static_cast<s64>(system.GetCoreTiming().GetTicks() - s_hold_ticks);
   const s64 rest = WithoutWholeFields(ran, field);
   s_next_hold.fields = field > 0 ? (ran - rest) / field : 0;
-  s_disc_lag = 0;
   if (!s_hold_in_pause)
     return;
   s_hold_in_pause = false;

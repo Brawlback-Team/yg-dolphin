@@ -34,3 +34,16 @@ TEST(DevicePause, AFileLoadKeepsItsPlaceInTheVideoField)
   // Before the video interface is set up.
   EXPECT_EQ(WithoutWholeFields(5, 0), 5);
 }
+
+TEST(DevicePause, ALoadIsDoneInTheMiddleOfAFieldOnEveryMachine)
+{
+  constexpr s64 FIELD = 1000;
+  // Finished just before or just after the retrace at 8000: done in the middle of field 8 on both.
+  EXPECT_EQ(FileDoneAt(7, 7980, FIELD), 8500);
+  EXPECT_EQ(FileDoneAt(7, 8020, FIELD), 8500);
+  // A load of several fields: the first middle it fits in.
+  EXPECT_EQ(FileDoneAt(7, 10100, FIELD), 10500);
+  EXPECT_EQ(FileDoneAt(7, 10700, FIELD), 11500);
+  // Back from the sleep a little late: on time, not another field later.
+  EXPECT_EQ(FileDoneAt(7, 8503, FIELD), 8500);
+}
