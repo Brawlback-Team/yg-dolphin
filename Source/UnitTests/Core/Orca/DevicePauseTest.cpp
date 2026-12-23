@@ -3,12 +3,44 @@
 
 // Devices stand still while a match-only rollback runs its frames again (Rollback/DevicePause.h).
 
+#include <filesystem>
+#include <optional>
+#include <string>
+
 #include <gtest/gtest.h>
 
 #include "Common/CommonTypes.h"
+#include "Core/Orca/Profile.h"
+#include "Core/Rollback/CssReload.h"
 #include "Core/Rollback/DevicePause.h"
+#include "Core/Rollback/GameplayRegions.h"
 
 using namespace Rollback::DevicePause;
+
+TEST(DevicePause, ProjectPlusHasItInsteadOfTheCharacterSelectReload)
+{
+  for (const char* const name : {"YG_GAMEPLAY_ONLY", "YG_PAUSE_DEVICES", "YG_CSS_RELOAD"})
+  {
+    if (!Orca::GetEnv(name).empty())
+      GTEST_SKIP() << "the environment overrides the profile";
+  }
+  const std::string sys =
+      (std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys/").string();
+  std::string error;
+  auto profile = Orca::LoadProfileFrom(sys, "PPLUS321", std::nullopt, &error);
+  ASSERT_TRUE(profile) << error;
+  Orca::SetActiveProfile(*profile);
+  EXPECT_TRUE(Enabled());
+  EXPECT_FALSE(Rollback::CssReload::Reloader::Wanted());
+  const std::string with = Rollback::GameplayKeyPart();
+  profile->pause_devices = 0;
+  Orca::SetActiveProfile(*profile);
+  EXPECT_FALSE(Enabled());
+  EXPECT_TRUE(Rollback::CssReload::Reloader::Wanted());
+  // Players with and without it must not meet: their clocks differ.
+  EXPECT_NE(Rollback::GameplayKeyPart(), with);
+  Orca::SetActiveProfile(std::nullopt);
+}
 
 TEST(DevicePause, OnlyTheEmulatedGpuRunsOn)
 {
