@@ -74,6 +74,8 @@ void ReportGameStart(int start);
 int KnownSetGames();
 // The games desynced: the room's match in progress is void.
 void ReportDesync();
+// The same for a joiner that leaves for it.
+void LeaveForDesync();
 // The session ended for the opponent's doing (Session::ErrorFromPeer), or a ranked set's wait for
 // its verdict ran out: the room's match in progress is void (YouGameRoom::ReportFault).
 void ReportPeerFault();

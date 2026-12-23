@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -358,6 +359,31 @@ struct FightHoldInputs
 };
 // Only a solo host's friend waits for a Versus fight/results to end.
 bool FightJoinHeld(const FightHoldInputs& in);
+// The games disagree in the menus of a friends room: the friend leaves, joins the same room again
+// and so rebuilds the host's game from its inputs, results included. If the rebuild does not give
+// the host's game either (the host's own is the odd one), the friend joins once more and the host
+// makes a fresh start for it, as for any later join.
+class MenuResync
+{
+public:
+  using Clock = std::chrono::steady_clock;
+  static constexpr int MAX_JOINS = 2;
+  static constexpr std::chrono::minutes WINDOW{2};
+
+  // Friend: whether to join again now. At most MAX_JOINS times until WINDOW has passed since the
+  // last one.
+  bool JoinAgain(Clock::time_point now);
+  // Host: a disagreement in the menus. Each friend's next arrival within WINDOW rebuilds.
+  void Expect(Clock::time_point now);
+  // Host: whether the player arriving at `seat` rebuilds this game as it is.
+  bool Rebuilds(int seat, Clock::time_point now);
+
+private:
+  int m_joins = 0;
+  std::optional<Clock::time_point> m_last_join;
+  std::optional<Clock::time_point> m_expected;
+  std::set<int> m_arrived;
+};
 // A persistent join message is renewed once per lifetime while a hold continues.
 class HoldMessageTimer
 {
