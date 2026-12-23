@@ -225,7 +225,7 @@ private:
   // erase arbitrary events (RemoveEvent()) regardless of the queue order. These aren't accommodated
   // by the standard adaptor class.
   std::vector<Event> m_event_queue;
-  // Not saved: a whole-machine save ends the pause first.
+  // Not saved: DoState ends the pause first.
   std::vector<Event> m_aside_events;
   bool (*m_aside_runs_on)(const char*) = nullptr;  // set while events are set aside
   s64 m_aside_ticks = 0;

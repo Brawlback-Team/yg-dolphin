@@ -135,6 +135,7 @@ void CoreTimingManager::Shutdown()
   std::lock_guard lk(m_ts_write_lock);
   MoveEvents();
   ClearPendingEvents();
+  Rollback::DevicePause::Reset();
   UnregisterAllEvents();
   CPUThreadConfigCallback::RemoveConfigChangedCallback(m_registered_config_callback_id);
   m_frame_hook.reset();
@@ -177,6 +178,10 @@ void CoreTimingManager::RefreshConfig()
 
 void CoreTimingManager::DoState(PointerWrap& p)
 {
+  // A savestate made during a pause: the events set aside belong in it.
+  if (!p.IsReadMode())
+    Rollback::DevicePause::End(m_system, "a savestate");
+
   std::lock_guard lk(m_ts_write_lock);
   p.Do(m_globals.slice_length);
   p.Do(m_globals.global_timer);
@@ -387,6 +392,14 @@ void CoreTimingManager::MoveEvents()
 {
   while (!m_ts_queue.Empty())
   {
+    if (const Event& next = m_ts_queue.Front();
+        m_aside_runs_on && !m_aside_runs_on(next.type->name->c_str()))
+    {
+      m_aside_events.emplace_back(
+          Event{m_aside_ticks + next.time, m_event_fifo_id++, next.userdata, next.type});
+      m_ts_queue.Pop();
+      continue;
+    }
     auto& ev = m_event_queue.emplace_back(m_ts_queue.Front());
     m_ts_queue.Pop();
 

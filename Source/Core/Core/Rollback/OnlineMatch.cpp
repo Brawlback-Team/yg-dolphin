@@ -1708,8 +1708,6 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
   {
     if (event.kind == Orca::Net::PeerEvent::Kind::Arrived)
     {
-      if (match.resync.Rebuilds(event.seat, Clock::now()))
-        event.recovering = true;
       if (event.seat <= 0 || event.seat >= Orca::Net::MAX_SEATS || event.host)
       {
         WARN_LOG_FMT(ROLLBACK, "Drop-in: ignoring a player at seat {}{}", event.seat + 1,
@@ -1743,6 +1741,8 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
           Orca::Online::DropPeer(event.seat, "room_full");
         continue;
       }
+      if (match.resync.Rebuilds(Orca::Online::Code(), event.seat, Clock::now()))
+        event.recovering = true;
       NOTICE_LOG_FMT(ROLLBACK, "Drop-in: {} arrived for port {}", event.name, event.seat + 1);
       Core::DisplayMessage(fmt::format("{} is joining on port {}", event.name, event.seat + 1), 4000);
       auto& arrivals = match.doubles && !on_menus && !event.recovering ?
@@ -1794,7 +1794,7 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
       if (was_playing && match.seated.empty())
         Orca::Online::SetOpponentPlugged(false);
       if (was_playing && event.reason == "desync" && CanResyncInMenus(system))
-        match.resync.Expect(Clock::now());
+        match.resync.Expect(Orca::Online::Code(), Clock::now());
       // The app hears why a friend left (its bye: "desync", "stalled").
       if (was_waiting || was_playing)
       {
@@ -2500,7 +2500,7 @@ void FailJoin(Core::System& system, Match& match)
   const bool automatic = std::exchange(match.reopen_join, false);
   // The rebuild didn't give the host's game: once more, with the host's fresh start.
   if (code == "room_mismatch" && !match.resync_code_joined.empty() && CanResyncInMenus(system) &&
-      match.resync.JoinAgain(Clock::now()))
+      match.resync.JoinAgain(match.resync_code_joined, Clock::now()))
   {
     const std::string room = std::exchange(match.resync_code_joined, {});
     NOTICE_LOG_FMT(ROLLBACK,
@@ -3244,7 +3244,7 @@ bool ResyncInMenus(Core::System& system, Match& match)
 {
   const std::string code = Orca::Online::Code();
   if (!match.joining || match.leave_requested || code.empty() || !CanResyncInMenus(system) ||
-      !match.resync.JoinAgain(Clock::now()))
+      !match.resync.JoinAgain(code, Clock::now()))
   {
     return false;
   }
@@ -3585,6 +3585,7 @@ void ComeHome(Match& match)
   in.on_menus = Orca::UX::Game().Read().OnTheMenus();
   in.queue_image = match.queue_image != nullptr;
   in.lingering = match.linger_until.has_value();
+  in.resync = !match.resync_code.empty();
   if (!MayComeHome(in))
     return;
   NOTICE_LOG_FMT(ROLLBACK, "Drop-in: back to a game of its own on the menus (frame {}): a room of "
@@ -5126,7 +5127,7 @@ static std::optional<int> SessionBoundary(
       {
         ++s_desyncs;
         if (CanResyncInMenus(system))
-          match.resync.Expect(Clock::now());
+          match.resync.Expect(Orca::Online::Code(), Clock::now());
       }
       // The opponent broke the session: the room's match hears it void before anything else.
       if (VoidFirst({.queue_room = Orca::Online::RoomQueue() != "private",
@@ -5480,8 +5481,16 @@ void StallBudget::Add(Clock::time_point start, Clock::time_point end)
   m_stalls.emplace_back(start, end);
 }
 
-bool MenuResync::JoinAgain(Clock::time_point now)
+void MenuResync::In(const std::string& room)
 {
+  if (room != m_room)
+    *this = {};
+  m_room = room;
+}
+
+bool MenuResync::JoinAgain(const std::string& room, Clock::time_point now)
+{
+  In(room);
   if (m_last_join && now - *m_last_join > WINDOW)
     m_joins = 0;
   if (m_joins >= MAX_JOINS)
@@ -5491,17 +5500,19 @@ bool MenuResync::JoinAgain(Clock::time_point now)
   return true;
 }
 
-void MenuResync::Expect(Clock::time_point now)
+void MenuResync::Expect(const std::string& room, Clock::time_point now)
 {
+  In(room);
   // Again within the window: whoever has rebuilt since then gets the fresh start.
   if (!m_expected || now - *m_expected > WINDOW)
     m_arrived.clear();
   m_expected = now;
 }
 
-bool MenuResync::Rebuilds(int seat, Clock::time_point now)
+bool MenuResync::Rebuilds(const std::string& room, int seat, Clock::time_point now)
 {
-  return m_expected && now - *m_expected <= WINDOW && m_arrived.insert(seat).second;
+  return room == m_room && m_expected && now - *m_expected <= WINDOW &&
+         m_arrived.insert(seat).second;
 }
 
 bool StallBudget::ExcuseRecovered(Clock::time_point now)
@@ -5695,7 +5706,7 @@ bool VoidFirst(const VerdictWaitInputs& in)
 bool MayComeHome(const HomeInputs& in)
 {
   return in.local_seat != 0 && !in.joining && !in.session && !in.room_up && in.solo_idle &&
-         !in.drop_in_pending && in.on_menus && !in.queue_image && !in.lingering;
+         !in.drop_in_pending && in.on_menus && !in.queue_image && !in.lingering && !in.resync;
 }
 
 LobbyPickPlan DecideLobbyPick(const LobbyPickInputs& in)

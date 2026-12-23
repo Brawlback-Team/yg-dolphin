@@ -681,27 +681,40 @@ TEST(OrcaMenuResync, AFriendRebuildsOnceThenGetsAFreshStart)
 {
   const auto start = MenuResync::Clock::time_point{} + std::chrono::hours(1);
   MenuResync host;
-  EXPECT_FALSE(host.Rebuilds(1, start));  // an ordinary join
-  host.Expect(start);
-  EXPECT_TRUE(host.Rebuilds(1, start + std::chrono::seconds(2)));
-  EXPECT_TRUE(host.Rebuilds(2, start + std::chrono::seconds(3)));
+  EXPECT_FALSE(host.Rebuilds("room", 1, start));  // an ordinary join
+  host.Expect("room", start);
+  EXPECT_TRUE(host.Rebuilds("room", 1, start + std::chrono::seconds(2)));
+  EXPECT_TRUE(host.Rebuilds("room", 2, start + std::chrono::seconds(3)));
   // The rebuild failed: the same friend is back.
-  EXPECT_FALSE(host.Rebuilds(1, start + std::chrono::seconds(20)));
+  EXPECT_FALSE(host.Rebuilds("room", 1, start + std::chrono::seconds(20)));
   // They disagree again soon after a rebuild: no second rebuild.
-  host.Expect(start + std::chrono::seconds(30));
-  EXPECT_FALSE(host.Rebuilds(1, start + std::chrono::seconds(32)));
+  host.Expect("room", start + std::chrono::seconds(30));
+  EXPECT_FALSE(host.Rebuilds("room", 1, start + std::chrono::seconds(32)));
   // Much later it is a new disagreement.
-  host.Expect(start + std::chrono::minutes(10));
-  EXPECT_TRUE(host.Rebuilds(1, start + std::chrono::minutes(10)));
-  EXPECT_FALSE(host.Rebuilds(2, start + std::chrono::minutes(13)));
+  host.Expect("room", start + std::chrono::minutes(10));
+  EXPECT_TRUE(host.Rebuilds("room", 1, start + std::chrono::minutes(10)));
+  EXPECT_FALSE(host.Rebuilds("room", 2, start + std::chrono::minutes(13)));
 }
 
 TEST(OrcaMenuResync, AFriendDoesNotJoinAgainForever)
 {
   const auto start = MenuResync::Clock::time_point{} + std::chrono::hours(1);
   MenuResync friend_side;
-  EXPECT_TRUE(friend_side.JoinAgain(start));
-  EXPECT_TRUE(friend_side.JoinAgain(start + std::chrono::seconds(15)));
-  EXPECT_FALSE(friend_side.JoinAgain(start + std::chrono::seconds(30)));
-  EXPECT_TRUE(friend_side.JoinAgain(start + std::chrono::minutes(5)));
+  EXPECT_TRUE(friend_side.JoinAgain("room", start));
+  EXPECT_TRUE(friend_side.JoinAgain("room", start + std::chrono::seconds(15)));
+  EXPECT_FALSE(friend_side.JoinAgain("room", start + std::chrono::seconds(30)));
+  EXPECT_TRUE(friend_side.JoinAgain("room", start + std::chrono::minutes(5)));
+}
+
+TEST(OrcaMenuResync, AnotherRoomStartsFromNothing)
+{
+  const auto start = MenuResync::Clock::time_point{} + std::chrono::hours(1);
+  MenuResync host;
+  host.Expect("room", start);
+  EXPECT_FALSE(host.Rebuilds("other", 1, start));
+  MenuResync friend_side;
+  EXPECT_TRUE(friend_side.JoinAgain("room", start));
+  EXPECT_TRUE(friend_side.JoinAgain("room", start));
+  EXPECT_FALSE(friend_side.JoinAgain("room", start));
+  EXPECT_TRUE(friend_side.JoinAgain("other", start));
 }

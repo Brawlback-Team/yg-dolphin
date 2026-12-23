@@ -2676,6 +2676,8 @@ TEST(OrcaOnlineMenuLobby, AFormerJoinerComesHomeOnTheMenusAlone)
   EXPECT_FALSE(without([](HomeInputs& i) { i.on_menus = false; }));
   // Still in a room (a ranked set's verdict): the room's end takes it home.
   EXPECT_FALSE(without([](HomeInputs& i) { i.room_up = true; }));
+  // Joining the same room again: coming home would open another one.
+  EXPECT_FALSE(without([](HomeInputs& i) { i.resync = true; }));
   EXPECT_FALSE(without([](HomeInputs& i) { i.lingering = true; }));
   // A queue room already put its own game back (on port 1, in a room of its own).
   EXPECT_FALSE(without([](HomeInputs& i) { i.queue_image = true; }));

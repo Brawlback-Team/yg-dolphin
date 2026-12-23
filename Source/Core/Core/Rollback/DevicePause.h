@@ -44,12 +44,16 @@ void OnRetraceWait(const Core::CPUThreadGuard& guard);
 
 // A gameplay-only load of `frame` is about to set the time base back. During a pause: it goes on.
 void Begin(Core::System& system, s64 frame);
-// `frame` is about to be saved. On its first run, notes the clock it starts on.
-void OnSave(Core::System& system, s64 frame);
+// `frame` is about to be saved or to run. On its first run, notes the clock it starts on.
+void NoteFrame(Core::System& system, s64 frame);
 // The re-run has caught up (or cannot go on without the devices: `why`). No-op without a pause.
 void End(Core::System& system, const char* why = nullptr);
+// Whether a pause is under way.
+bool Active();
 // A whole-machine load has replaced the clocks and the events.
 void Forget(Core::System& system);
+// The emulated machine is gone: nothing here is for the next one (CoreTiming::Shutdown).
+void Reset();
 // A frame has run far longer than any does (called by CoreTiming).
 void OnStuck(Core::System& system);
 

@@ -536,7 +536,7 @@ bool SnapshotRing::Save(Core::System& system, s64 frame, bool may_switch)
 
   if (m_gameplay_mode)
   {
-    DevicePause::OnSave(system, frame);
+    DevicePause::NoteFrame(system, frame);
     const auto t0 = std::chrono::steady_clock::now();
     const auto& ppc = system.GetPPCState();
     std::memcpy(slot->cpu_regs.gpr, ppc.gpr, sizeof(ppc.gpr));

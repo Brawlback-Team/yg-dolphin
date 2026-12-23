@@ -115,9 +115,9 @@ void PutBack(Core::System& system)
   auto& timing = system.GetCoreTiming();
   const bool dec_written = timing.GetFakeDecStartValue() != s_pause.dec_value ||
                            timing.GetFakeDecStartTicks() != s_pause.dec_ticks;
+  s_pause.active = false;
   timing.PutEventsBack();
   Set(timing, s_pause.time_base);
-  s_pause.active = false;
   // The game set a timer in the re-run, on the re-run's clock. Its OS looks at its alarm queue when
   // the decrementer fires and sets it again, so let it fire now.
   if (dec_written)
@@ -209,6 +209,11 @@ void OnBoundary(const Core::CPUThreadGuard& guard)
     HLE::Patch(guard.GetSystem(), finish.start, "OrcaFileStart");
     HLE::Patch(guard.GetSystem(), finish.done, "OrcaFileDone");
   }
+  else
+  {
+    WARN_LOG_FMT(ROLLBACK, "Device pause: the game's file thread has other code than expected, so "
+                           "file loads keep their own timing");
+  }
 }
 
 void OnFileStart(const Core::CPUThreadGuard& guard)
@@ -268,12 +273,22 @@ void Begin(Core::System& system, s64 frame)
   StartPause(system, Read(system.GetCoreTiming()));
 }
 
-void OnSave(Core::System& system, s64 frame)
+void NoteFrame(Core::System& system, s64 frame)
 {
-  if (!Enabled() || frame < 0)
+  if (!Enabled() || frame < 0 || s_pause.active)
     return;
-  if (!s_pause.active)
-    s_clocks[frame % s_clocks.size()] = {frame, Read(system.GetCoreTiming()), s_hold};
+  // Later frames are from before a load, or from a session before this one.
+  for (FrameClock& clock : s_clocks)
+  {
+    if (clock.frame > frame)
+      clock = {};
+  }
+  s_clocks[frame % s_clocks.size()] = {frame, Read(system.GetCoreTiming()), s_hold};
+}
+
+bool Active()
+{
+  return s_pause.active;
 }
 
 void End(Core::System& system, const char* why)
@@ -297,6 +312,18 @@ void Forget(Core::System& system)
 {
   system.GetCoreTiming().DropAsideEvents();
   s_pause = {};
+  s_hold_in_pause = false;
+}
+
+void Reset()
+{
+  s_pause = {};
+  s_pads_due = false;
+  s_clocks.fill({});
+  s_frame = -1;
+  s_hold = {};
+  s_next_hold = {};
+  s_live_hold = {};
   s_hold_in_pause = false;
 }
 
