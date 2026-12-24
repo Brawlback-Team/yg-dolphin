@@ -540,3 +540,87 @@ TEST(OrcaGamePatches, TheBrawlOnlineButtonIsRetiredInCode)
     EXPECT_EQ(RetireGamePatchLines(patches), 0u);  // only the exact original line, once
   }
 }
+
+TEST(OrcaGamePatches, RenderReorderWaitsForItsCave)
+{
+  // renderNormal's branch to the copy's cave, its call of the clear's cave and the copy without a
+  // clear land only while sora_scene, which holds the caves, is loaded, and in the same boundary
+  // as the caves.
+  constexpr u32 CAVES_FIRST = 0x806F45B0;
+  constexpr u32 CAVES_LAST = 0x806F466C;
+  constexpr u32 COPY_CAVE_CALL = 0x806F45B4;      // the copy's cave calls sync
+  constexpr u32 SORA_WORD = 0x806F45D0;           // sora_scene's own word, between the two caves
+  constexpr u32 SORA_WORD_LOADED = 0x2C160007;    // cmpwi r22, 7
+  constexpr u32 CLEAR_TRIGGER_HIGH = 0x806F4650;  // the clear's cave builds its copy trigger here
+  constexpr u32 CLEAR_TRIGGER_LOW = 0x806F4654;
+  // renderNormal
+  constexpr u32 SYNC_ARGUMENT = 0x80017914;  // the word before the call, a guard
+  constexpr u32 SYNC_CALL = 0x80017918;
+  constexpr u32 EPILOGUE = 0x800179B8;
+  // gfFrameBuffer
+  constexpr u32 COPY_CLEAR_ARGUMENT = 0x80023FD0;  // transferXFB's GXCopyDisp(xfb, clear)
+  constexpr u32 SYNC_CLEAR_CALL = 0x80023C38;      // sync, when it skips its copy
+  // Instruction words
+  constexpr u32 ADDI_R3_FRAME_BUFFER = 0x387E0058;  // addi r3, r30, 0x58
+  constexpr u32 BL_SYNC = 0x4800C1CD;               // at SYNC_CALL
+  constexpr u32 BL_CLEAR_CAVE = 0x486DCCBD;         // at SYNC_CALL
+  constexpr u32 LWZ_R0_LR = 0x80010014;             // lwz r0, 0x14(r1), the epilogue's first word
+  constexpr u32 B_COPY_CAVE = 0x486DCBF8;           // at EPILOGUE
+  constexpr u32 BL_SYNC_FROM_CAVE = 0x4B92F531;     // at COPY_CAVE_CALL
+  constexpr u32 LI_R4_CLEAR = 0x38800001;           // li r4, 1
+  constexpr u32 LI_R4_NO_CLEAR = 0x38800000;        // li r4, 0
+  constexpr u32 BL_CLEAR_EFB = 0x480003F5;          // at SYNC_CLEAR_CALL
+  constexpr u32 NOP = 0x60000000;
+  constexpr u32 LIS_R3_COPY_TRIGGER = 0x3C605200;  // lis r3, 0x5200 (BP register 0x52)
+  constexpr u32 ORI_R3_CLEAR_BIT = 0x60630800;     // ori r3, r3, 0x800 (clear, no XFB copy)
+  constexpr u32 BLR = 0x4E800020;
+  for (const char* name : {"RSBE01.patches", "PPLUS321.patches"})
+  {
+    SCOPED_TRACE(name);
+    const auto patches = Shipped(name);
+    Memory m;
+    for (const GamePatch& p : patches)
+      m.Write32(p.address, p.original.value_or(0));
+    const auto boundary = [&] {
+      Write(PlanGamePatches(patches, m, false), m);
+      Write(PlanGamePatches(patches, m, true), m);
+    };
+    const auto reordered = [&] {
+      return m.Read32(SYNC_ARGUMENT) == ADDI_R3_FRAME_BUFFER &&
+             m.Read32(SYNC_CALL) == BL_CLEAR_CAVE && m.Read32(EPILOGUE) == B_COPY_CAVE;
+    };
+    // Before sora_scene loads: other bytes at the cave and at its word.
+    for (u32 a = CAVES_FIRST; a <= CAVES_LAST; a += 4)
+      m.Write32(a, 0);
+    boundary();
+    EXPECT_EQ(m.Read32(SYNC_CALL), BL_SYNC);
+    EXPECT_EQ(m.Read32(EPILOGUE), LWZ_R0_LR);
+    EXPECT_EQ(m.Read32(COPY_CLEAR_ARGUMENT), LI_R4_CLEAR);
+    // It loads: the cave lands and renderNormal switches over at the same boundary.
+    for (const GamePatch& p : patches)
+    {
+      if (p.address >= CAVES_FIRST && p.address <= CAVES_LAST)
+        m.Write32(p.address, *p.original);
+    }
+    m.Write32(SORA_WORD, SORA_WORD_LOADED);
+    boundary();
+    EXPECT_EQ(m.Read32(COPY_CAVE_CALL), BL_SYNC_FROM_CAVE);
+    EXPECT_TRUE(reordered());
+    // The copy leaves the picture in the EFB for gfKeepFrameBuffer::update, which shows it while a
+    // scene loads (else plain white); the next renderNormal clears it, with a trigger that clears
+    // and has no XFB copy, which would be shown.
+    EXPECT_EQ(m.Read32(COPY_CLEAR_ARGUMENT), LI_R4_NO_CLEAR);
+    EXPECT_EQ(m.Read32(SYNC_CLEAR_CALL), NOP);  // nor does sync clear when it skips its copy
+    EXPECT_EQ(m.Read32(CLEAR_TRIGGER_HIGH), LIS_R3_COPY_TRIGGER);
+    EXPECT_EQ(m.Read32(CLEAR_TRIGGER_LOW), ORI_R3_CLEAR_BIT);
+    EXPECT_EQ(m.Read32(CAVES_LAST), BLR);
+    // Gone again: renderNormal gets its own words back.
+    m.Write32(SORA_WORD, 0);
+    boundary();
+    EXPECT_EQ(m.Read32(SYNC_ARGUMENT), ADDI_R3_FRAME_BUFFER);
+    EXPECT_EQ(m.Read32(SYNC_CALL), BL_SYNC);
+    EXPECT_EQ(m.Read32(EPILOGUE), LWZ_R0_LR);
+    EXPECT_EQ(m.Read32(COPY_CLEAR_ARGUMENT), LI_R4_CLEAR);
+    EXPECT_EQ(m.Read32(SYNC_CLEAR_CALL), BL_CLEAR_EFB);
+  }
+}

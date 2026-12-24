@@ -1305,6 +1305,7 @@ input delay on top (1-6 frames of 16.68 ms, picked from ping).
 | Pads on the main thread | `Data/Sys/Orca/PPLUS321.patches` | yes (Project+ 3.2.1) | The game reads the pads once a frame, at the top of its main loop, instead of on a thread that an alarm wakes: one frame sooner, and a re-run reads them at the same point. Project+'s light press finds each port's setting there too. |
 | SI relatch | `HW/SI/SI.cpp`, `Rollback/Rollback.cpp` | yes | The game reads the pads the frame hook just set, not the previous hook's. |
 | V-sync move | `Data/Sys/Orca/RSBE01.patches`, `PPLUS32.patches` | yes | Both games draw and copy each frame right after its logic instead of after a retrace wait: 13 ms sooner. |
+| Draw before copy | `Data/Sys/Orca/RSBE01.patches`, `PPLUS321.patches` | yes | renderNormal copies the EFB after the scene draw, not before it, so each frame's copy holds its own picture instead of the previous frame's: one frame (about 14 ms) sooner. The EFB is cleared at the start of the next renderNormal, because Brawl first reads the last picture back from it to show while a scene loads. |
 
 Those that change emulation change the compatibility key, so builds with and without them never
 meet.

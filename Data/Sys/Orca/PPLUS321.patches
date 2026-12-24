@@ -343,6 +343,77 @@ end
 80024024 38210020 38210020    # addi  r1, r1, 0x20 (guard)
 80024028 4E800020 481C4904    # blr -> b 0x801E892C (VIWaitForRetrace, a tail call)
 
+# Draw, then copy, then wait: the same groups as RSBE01.patches, which explains them. Project+
+# replaces renderNormal's scene draw (0x80017928) but not these words, nor the cave.
+806F45B0 7C63B82E 387E0058    # addi  r3, r30, 0x58 (the frame buffer)
+806F45B4 2C030000 4B92F531    # bl    0x80023AE4 (gfFrameBuffer::sync)
+806F45B8 41820010 80010014    # lwz   r0, 0x14(r1)  (renderNormal's epilogue from here on)
+806F45BC 8803005D 83E1000C    # lwz   r31, 0xC(r1)
+806F45C0 60000008 83C10008    # lwz   r30, 8(r1)
+806F45C4 9803005D 7C0803A6    # mtlr  r0
+806F45C8 3AD60001 38210010    # addi  r1, r1, 0x10
+806F45CC 3B5A005C 4E800020    # blr
+
+# Clear the EFB where sync was (see RSBE01.patches).
+806F45D4 3B39005C 9421FFF0    # stwu  r1, -0x10(r1)
+806F45D8 3B18005C 7C0802A6    # mflr  r0
+806F45DC 3AF70004 90010014    # stw   r0, 0x14(r1)
+806F45E0 3B7B005C 93E1000C    # stw   r31, 0xC(r1)
+806F45E4 4180FEAC 7C7F1B78    # mr    r31, r3  (the frame buffer)
+806F45E8 4B961B9D 80830030    # lwz   r4, 0x30(r3)
+806F45EC 80030008 3863002C    # addi  r3, r3, 0x2C  (its clear color and depth)
+806F45F0 3CC0805A 4BAFD4C5    # bl    GXSetCopyClear
+806F45F4 38810008 887F0074    # lbz   r3, 0x74(r31)  (its flags, read as transferXFB does)
+806F45F8 38A00002 5463CFFE    # rlwinm r3, r3, 25, 31, 31  (0x80: clear color)
+806F45FC 90010010 4BB00121    # bl    GXSetColorUpdate
+806F4600 8003000C 38600001    # li    r3, 1
+806F4604 90010014 4BB00145    # bl    GXSetAlphaUpdate
+806F4608 80030000 38600000    # li    r3, 0
+806F460C 80E30004 38800007    # li    r4, 7  (GX_ALWAYS)
+806F4610 806602A4 88BF0074    # lbz   r5, 0x74(r31)
+806F4614 90E1000C 54A5D7FE    # rlwinm r5, r5, 26, 31, 31  (0x40: clear depth)
+806F4618 90010008 4BB0015D    # bl    GXSetZMode
+806F461C 4B9E42C5 80A2A490    # lwz   r5, -0x5B70(r2)  (GX's register copies)
+806F4620 A07C001A 3C80CC01    # lis   r4, 0xCC01  (the GPU pipe, at 0xCC008000)
+806F4624 389C001C 38000061    # li    r0, 0x61  (a BP register write)
+806F4628 38BC005C 98048000    # stb   r0, -0x8000(r4)
+806F462C 38C00000 80650230    # lwz   r3, 0x230(r5)  (the copy area's corner, from GXSetDispCopySrc)
+806F4630 4BA1B331 90648000    # stw   r3, -0x8000(r4)
+806F4634 39610050 98048000    # stb   r0, -0x8000(r4)
+806F4638 4BCFCD19 80650234    # lwz   r3, 0x234(r5)  (and its size)
+806F463C 80010054 90648000    # stw   r3, -0x8000(r4)
+806F4640 7C0803A6 98048000    # stb   r0, -0x8000(r4)
+806F4644 38210050 3C604D00    # lis   r3, 0x4D00  (stride 0: nothing is copied)
+806F4648 4E800020 90648000    # stw   r3, -0x8000(r4)
+806F464C 9421FFB0 98048000    # stb   r0, -0x8000(r4)
+806F4650 7C0802A6 3C605200    # lis   r3, 0x5200
+806F4654 90010054 60630800    # ori   r3, r3, 0x800  (EFB copy, clear)
+806F4658 39610050 90648000    # stw   r3, -0x8000(r4)
+806F465C 4BCFCC9D 80010014    # lwz   r0, 0x14(r1)
+806F4660 3C60805A 83E1000C    # lwz   r31, 0xC(r1)
+806F4664 806300E0 7C0803A6    # mtlr  r0
+806F4668 83430008 38210010    # addi  r1, r1, 0x10
+806F466C 83C3003C 4E800020    # blr
+
+when 806F45D0 == 2C160007     # sora_scene is loaded (cmpwi r22, 7)
+80017910 481DB885 481DB885    # bl    GXInvalidateTexAll (guard)
+80017914 387E0058 387E0058    # addi  r3, r30, 0x58 (guard)
+80017918 4800C1CD 486DCCBD    # bl    gfFrameBuffer::sync -> 0x806F45D4 (clear the EFB)
+8001791C 387E0114 387E0114    # addi  r3, r30, 0x114 (guard)
+
+800179B4 4801FB29 4801FB29    # bl    gfHomeMenu::render (guard)
+800179B8 80010014 486DCBF8    # lwz   r0, 0x14(r1) -> b 0x806F45B0 (the cave)
+800179BC 83E1000C 83E1000C    # lwz   r31, 0xC(r1) (guard)
+
+80023FCC 881E0007 881E0007    # lbz   r0, 7(r30) (guard)
+80023FD0 38800001 38800000    # li    r4, 1 -> 0 (transferXFB's GXCopyDisp: do not clear)
+80023FD4 54001838 54001838    # slwi  r0, r0, 3 (guard)
+
+80023C34 7FE3FB78 7FE3FB78    # mr    r3, r31 (guard)
+80023C38 480003F5 60000000    # bl    gfFrameBuffer::clearEFB -> nop (no copy: do not wipe either)
+80023C3C 481BDEF9 481BDEF9    # bl    OSGetTime (guard)
+end
+
 # The rules menu's item default, as RSBE01.patches sets it for Brawl (which describes these four
 # words of Brawl's gmGlobalRecord menu data): Project+ keeps Brawl's record and its Item Switch page
 # reads and writes the same words. With no save in the session NAND every match had items at
