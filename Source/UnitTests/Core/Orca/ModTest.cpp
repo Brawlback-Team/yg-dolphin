@@ -1583,7 +1583,7 @@ TEST(OrcaMod, UxKeyPartIsPerGame)
   {
     ~ConfigDone() { SConfig::Shutdown(); }
   } config_done;
-  const std::string ux = fmt::format("|ux={}.4", Orca::UX::kCompatVersion);
+  const std::string ux = fmt::format("|ux={}.5", Orca::UX::kCompatVersion);
   const int before = Orca::Events::UXCompatVersion();
   // The module, the UX version and the profile as they were, whatever fails.
   struct SessionDone
@@ -1605,7 +1605,7 @@ TEST(OrcaMod, UxKeyPartIsPerGame)
     const auto profile = Orca::LoadProfileFrom(RepoPath("Data/Sys/"), name, 2, &error);
     ASSERT_TRUE(profile) << error;
     Orca::SetActiveProfile(profile);
-    EXPECT_EQ(Orca::UX::Builtin().Describe().compat, int{4});
+    EXPECT_EQ(Orca::UX::Builtin().Describe().compat, int{5});
     EXPECT_TRUE(Orca::Online::CompatibilityKeyParts().ends_with(ux));
   }
   // Mod mode's key ends the same way.
@@ -1619,7 +1619,7 @@ TEST(OrcaMod, UxKeyPartIsPerGame)
     const auto mod = Orca::LoadModProfile(bundle->dir, &error);
     ASSERT_TRUE(mod) << error;
     Orca::SetActiveProfile(mod);
-    EXPECT_EQ(Orca::UX::Builtin().Describe().compat, int{4});
+    EXPECT_EQ(Orca::UX::Builtin().Describe().compat, int{5});
     const std::string parts = Orca::Online::CompatibilityKeyParts();
     EXPECT_TRUE(parts.starts_with("orca2|")) << parts;
     EXPECT_TRUE(parts.ends_with(ux)) << parts;
@@ -1964,9 +1964,9 @@ TEST(OrcaMod, GoldenLegacyCompatibilityKey)
   const std::string revision = Common::GetScmRevGitStr();
   ASSERT_TRUE(parts.starts_with("orca|" + revision + "|"));
   parts.replace(5, revision.size(), "fixture-engine-revision");
-  // UX 32 plus Brawl revision 4 (Brawl Online's rows are YouGame's). Normalize only that
+  // UX 32 plus Brawl revision 5 (the clear color put back). Normalize only that
   // suffix to keep both earlier serialization goldens pinned.
-  ASSERT_TRUE(parts.ends_with("|ux=32.4"));
+  ASSERT_TRUE(parts.ends_with("|ux=32.5"));
   std::string previous = parts;
   previous.replace(previous.size() - 8, 8, "|ux=30");
   EXPECT_EQ(fmt::format("orca2:{:016x}", XXH3_64bits(previous.data(), previous.size())),
@@ -2183,7 +2183,7 @@ TEST(OrcaMod, ResultsOnlyAdmitsRankedWithoutRulesetGates)
   EXPECT_TRUE(game.results);
   EXPECT_TRUE(game.music);
   EXPECT_EQ(game.compat, Orca::UX::BrawlGame::BRAWL_REV2_RESULTS_COMPAT);
-  EXPECT_EQ(Orca::UX::BrawlGame::BRAWL_REV2_RESULTS_COMPAT, 1);
+  EXPECT_EQ(Orca::UX::BrawlGame::BRAWL_REV2_RESULTS_COMPAT, 2);
   EXPECT_FALSE(Orca::UX::BrawlGame::UsesFreeSpace(game));
   EXPECT_FALSE(module.Active());
   EXPECT_FALSE(Orca::Mod::Offers("results"));
@@ -2410,10 +2410,10 @@ TEST(OrcaMod, ResultsOnlyKeyEndsWithItsOwnGameCompat)
   const auto profile = Orca::LoadModProfile(results.dir, &error);
   ASSERT_TRUE(profile) << error;
   Orca::SetActiveProfile(profile);
-  EXPECT_EQ(Orca::UX::Builtin().Describe().compat, 1);
+  EXPECT_EQ(Orca::UX::Builtin().Describe().compat, 2);
   const std::string parts = Orca::Online::CompatibilityKeyParts();
   EXPECT_TRUE(parts.starts_with("orca2|")) << parts;
-  EXPECT_TRUE(parts.ends_with(fmt::format("|ux={}.1", Orca::UX::kCompatVersion))) << parts;
+  EXPECT_TRUE(parts.ends_with(fmt::format("|ux={}.2", Orca::UX::kCompatVersion))) << parts;
   File::DeleteDirRecursively(results.dir);
 }
 
@@ -2506,15 +2506,14 @@ TEST(OrcaMod, BuiltinFixedWritersHaveExactRegions)
                        [&](const auto& region) { return region.Contains(address, bytes); });
   };
   // ClearStaleMusicSelect's complete word list, ForceCodeMenu's pause word, and
-  // FriendsMove::Apply / FreshMove::Apply's two scene-manager words.
-  for (const u32 address : {0x80002810u, 0x80002818u, 0x8000281Cu, 0x80002820u,
-                            0x80002824u, 0x80002828u, 0x80002830u, 0x80002834u,
-                            0x80002838u, 0x8000283Cu, 0x805B8A08u, 0x805B8E24u,
-                            0x805B8E28u})
+  // FriendsMove::Apply / FreshMove::Apply's clear color and two scene-manager words.
+  for (const u32 address :
+       {0x80002810u, 0x80002818u, 0x8000281Cu, 0x80002820u, 0x80002824u, 0x80002828u, 0x80002830u,
+        0x80002834u, 0x80002838u, 0x8000283Cu, 0x805B505Cu, 0x805B8A08u, 0x805B8E24u, 0x805B8E28u})
     EXPECT_TRUE(contains(address, 4)) << std::hex << address;
   // The adjacent words and the holes between the My Music words stay undeclared.
-  for (const u32 address : {0x8000280Cu, 0x80002814u, 0x8000282Cu, 0x80002840u,
-                            0x805B8A04u, 0x805B8A0Cu, 0x805B8E20u, 0x805B8E2Cu})
+  for (const u32 address : {0x8000280Cu, 0x80002814u, 0x8000282Cu, 0x80002840u, 0x805B5058u,
+                            0x805B5060u, 0x805B8A04u, 0x805B8A0Cu, 0x805B8E20u, 0x805B8E2Cu})
     EXPECT_FALSE(contains(address, 4)) << std::hex << address;
   EXPECT_FALSE(contains(0x805B8A08, 5));
   EXPECT_FALSE(contains(0x805B8E28, 5));

@@ -2274,6 +2274,78 @@ TEST(OrcaOnlineMenuFresh, AFreshStartLeavesOnlyABuiltMainMenuWithItsExit)
 
 namespace
 {
+// MainMenu's fake objects: the scene manager and its scene, the main menu.
+constexpr u32 MANAGER = 0x80900000;
+constexpr u32 MANAGER_EXIT_CODE = MANAGER + 0x284;
+constexpr u32 MANAGER_STEP = MANAGER + 0x288;
+constexpr u32 MENU = 0x80910000;
+// The game's frame buffer object, and its clear color with the words on either side of it.
+constexpr u32 FRAME_BUFFER_OBJECT = 0x805B5030;
+constexpr u32 FRAME_BUFFER_OBJECT_SIZE = 0x78;
+constexpr u32 CLEAR_COLOR = FRAME_BUFFER_OBJECT + FriendsMove::FRAME_BUFFER_COLOR;
+constexpr u32 BEFORE_CLEAR_COLOR = CLEAR_COLOR - 4;
+constexpr u32 CLEAR_DEPTH = CLEAR_COLOR + 4;
+constexpr u32 WHITE = 0xFFFFFFFF;
+constexpr u32 WITH_FRIENDS = FriendsMove::EXIT_WITH_FRIENDS;
+constexpr u32 NOT_A_MENU_EXIT = 24;
+
+// The main menu with the frame buffer's clear color white, as the running menu sets it, and the
+// color the menu saved. `countdown`: the menu's frames until it saves and sets it (0: it has).
+FakeMemory MainMenuWithColor(u32 saved, u8 countdown)
+{
+  FakeMemory m = MainMenu(true);
+  m.Write32(MENU + FriendsMove::MENU_SAVED_COLOR, saved);
+  m.Write8(MENU + FriendsMove::MENU_COLOR_COUNTDOWN, countdown);
+  m.Fill(FriendsMove::FRAME_BUFFER, 4);
+  m.Write32(FriendsMove::FRAME_BUFFER, FRAME_BUFFER_OBJECT);
+  m.Fill(FRAME_BUFFER_OBJECT, FRAME_BUFFER_OBJECT_SIZE);
+  m.Write32(CLEAR_COLOR, WHITE);
+  m.writes = 0;
+  return m;
+}
+}  // namespace
+
+TEST(OrcaOnlineMenuFresh, LeavingTheMainMenuPutsTheClearColorBack)
+{
+  for (const u32 saved : {0x00000000u, 0x10203040u})
+  {
+    SCOPED_TRACE(saved);
+    FakeMemory m = MainMenuWithColor(saved, 0);
+    ASSERT_TRUE(FreshMove::Apply(m, WITH_FRIENDS));
+    EXPECT_EQ(m.Read32(CLEAR_COLOR), saved);
+    // Only the color: the depth after it and the flags stay.
+    EXPECT_EQ(m.Read32(BEFORE_CLEAR_COLOR), 0u);
+    EXPECT_EQ(m.Read32(CLEAR_DEPTH), 0u);
+    EXPECT_EQ(m.Read32(MANAGER_EXIT_CODE), WITH_FRIENDS);
+    EXPECT_EQ(m.Read32(MANAGER_STEP), FriendsMove::STEP_EXIT);
+  }
+  // Not saved yet: the color is still the game's own, and the menu's copy means nothing.
+  {
+    FakeMemory m = MainMenuWithColor(0x10203040, 2);
+    ASSERT_TRUE(FreshMove::Apply(m, WITH_FRIENDS));
+    EXPECT_EQ(m.Read32(CLEAR_COLOR), WHITE);
+    EXPECT_EQ(m.Read32(MANAGER_EXIT_CODE), WITH_FRIENDS);
+  }
+  // No frame buffer to read: the menu is still left.
+  for (const u32 pointer : {0u, FRAME_BUFFER_OBJECT + 1, 0x8F000000u})
+  {
+    SCOPED_TRACE(pointer);
+    FakeMemory m = MainMenuWithColor(0, 0);
+    m.Write32(FriendsMove::FRAME_BUFFER, pointer);
+    ASSERT_TRUE(FreshMove::Apply(m, WITH_FRIENDS));
+    EXPECT_EQ(m.Read32(CLEAR_COLOR), WHITE);
+    EXPECT_EQ(m.Read32(MANAGER_STEP), FriendsMove::STEP_EXIT);
+  }
+  // Refused: nothing is written, the color included.
+  {
+    FakeMemory m = MainMenuWithColor(0, 0);
+    EXPECT_FALSE(FreshMove::Apply(m, NOT_A_MENU_EXIT));
+    EXPECT_EQ(m.writes, 0);
+  }
+}
+
+namespace
+{
 // Brawl's two mtRand objects at their addresses: the vtable word, then the seed.
 FakeMemory Generators(u32 default_seed, u32 menu_seed)
 {
@@ -3045,7 +3117,7 @@ TEST(OrcaOnlineMenuLobby, AHostsPickIsArmedAgainOnceTheFriendsItEndedForAreGone)
   EXPECT_EQ(with([](FriendsPickInputs& i) { i.elsewhere = true; }), FriendsPickStep::Drop);
 }
 
-TEST(OrcaOnlineMenuReader, SceneExitWritesOnlyItsDeclaredSingletonWords)
+TEST(OrcaOnlineMenuReader, SceneExitWritesOnlyItsDeclaredWords)
 {
   FakeMemory m = Scene("muMenuMain", 0);
   constexpr u32 manager = 0x805B8BA0;
@@ -3056,10 +3128,14 @@ TEST(OrcaOnlineMenuReader, SceneExitWritesOnlyItsDeclaredSingletonWords)
   m.Fill(0x80910000, FriendsMove::MENU_BUILT + 1);
   m.Write32(0x80910000, 0x80920000);
   m.Write8(0x80910000 + FriendsMove::MENU_BUILT, 1);
+  m.Fill(0x8059FFFC, 4);
+  m.Write32(0x8059FFFC, 0x805B5030);
+  m.Fill(0x805B5030, 0x78);
   m.track_writes = true;
   ASSERT_TRUE(FreshMove::Apply(m, 25));
   EXPECT_EQ(m.Read32(0x805B8E24), 25u);
-  EXPECT_EQ(m.recorded.size(), 8u);
+  // The clear color, the exit code and the step.
+  EXPECT_EQ(m.recorded.size(), 12u);
   const auto regions = BrawlGame::Regions();
   for (const u32 address : m.recorded)
     EXPECT_TRUE(std::any_of(regions.begin(), regions.end(),
