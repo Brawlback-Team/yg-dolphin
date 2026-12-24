@@ -22,6 +22,7 @@
 #include "Common/Logging/Log.h"
 #include "Common/Swap.h"
 #include "Core/HW/Memmap.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/System.h"
 
 namespace Rollback
@@ -172,6 +173,8 @@ struct RegionSetSpec
   std::vector<VirtRange> add;
   std::vector<VirtRange> remove;
   std::vector<VirtRange> exclude;
+  // Counters the video interface keeps: with DevicePause they count on, as the interface does.
+  std::vector<VirtRange> exclude_with_device_pause;
   // [address, word]: code the set depends on (a game patch). Without every word in RAM the match
   // keeps whole-machine snapshots.
   std::vector<std::pair<u32, u32>> require_words;
@@ -292,7 +295,8 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
     spec.sound_group_table = v->get<bool>();
 
   if (!ParseRangeArray(get("add"), &spec.add) || !ParseRangeArray(get("remove"), &spec.remove) ||
-      !ParseRangeArray(get("exclude"), &spec.exclude))
+      !ParseRangeArray(get("exclude"), &spec.exclude) ||
+      !ParseRangeArray(get("exclude_with_device_pause"), &spec.exclude_with_device_pause))
   {
     ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid range entry in {}", path);
     return std::nullopt;
@@ -648,6 +652,11 @@ std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& syst
     AppendPhysRange(&holes, r);
   for (const auto& r : spec->exclude)
     AppendPhysRange(&holes, r);
+  if (DevicePause::Enabled())
+  {
+    for (const auto& r : spec->exclude_with_device_pause)
+      AppendPhysRange(&holes, r);
+  }
   for (const auto& h : heaps)
   {
     if (std::find(spec->remove_heaps.begin(), spec->remove_heaps.end(), h.name) !=
@@ -727,5 +736,25 @@ u64 GameplayStateHash(Core::System& system)
     }
   }
   return XXH3_64bits(words, sizeof(words));
+}
+
+u64 MenuStateHash(Core::System& system)
+{
+  const GuestReader g(system.GetMemory());
+  u64 hash = GameplayStateHash(system);
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto name_ptr = scene ? g.Ptr32(*scene) : std::nullopt;
+  if (const auto name = name_ptr ? g.CStr(*name_ptr, 40) : std::nullopt)
+    hash = XXH3_64bits_withSeed(name->data(), name->size(), hash);
+  for (const auto& heap : ReadHeapTable(g))
+  {
+    if (heap.name != "GameGlobal" && heap.name != "GlobalMode")
+      continue;
+    const u32 size = heap.end - heap.start;
+    if (const u8* const data = g.Ptr(heap.start, size))
+      hash = XXH3_64bits_withSeed(data, size, hash);
+  }
+  return hash;
 }
 }  // namespace Rollback

@@ -12,7 +12,9 @@
     "'file_load_hold' (Rollback/FileLoadHold.h): Brawl NTSC's gfFileIOManager pointer, the byte and",
     "bit that let gfFileIOThread take a request, the request pool (128 x 0xA4 at manager +0x10),",
     "a request's ready word, done flag and path, and VIWaitForRetrace; 'wake': the OS alarm queue,",
-    "gfFileIOThread's sleep alarm and thread, OSAlarm fields, and the OS system-time bias."
+    "gfFileIOThread's sleep alarm and thread, OSAlarm fields, and the OS system-time bias.",
+    "'finish': gfFileIOThread::procRequest and where in it a request is done, their code words,",
+    "OSSleepTicks, and the last byte of a request, which only ends a path of the greatest length."
   ],
   "file_load_hold": {
     "manager": "0x8059FFF4",
@@ -40,6 +42,14 @@
       "alarm_prev": "0x10",
       "alarm_next": "0x14",
       "system_time_bias": "0x800030D8"
+    },
+    "finish": {
+      "start": "0x80022790",
+      "start_word": "0x9421FFF0",
+      "done": "0x800228C4",
+      "done_word": "0x887F0017",
+      "sleep": "0x801E1A80",
+      "mark": "0xA3"
     }
   },
   "require_words": [
@@ -469,6 +479,13 @@
       "0x805B5034",
       "0x20",
       "gfFrameBuffer's slot bookkeeping (gfApplication +0x5C): written by GX's draw-done and VI's retrace callbacks"
+    ]
+  ],
+  "exclude_with_device_pause": [
+    [
+      "0x805B5014",
+      "0x4",
+      "gfApplication +0x3C: counts video retraces"
     ]
   ]
 }

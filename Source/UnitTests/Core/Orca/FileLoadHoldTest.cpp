@@ -303,3 +303,24 @@ TEST(FileLoadHold, WakeLeavesOtherAlarmsAlone)
   EXPECT_FALSE(Move(ram, 50));
   EXPECT_EQ(*ram.Read32(ALARM + 0xC), 5000u);
 }
+
+TEST(FileLoadHold, WithFixedLengthsALoadOnEitherSideOfARetraceHoldsAsLong)
+{
+  const auto waits_for = [](int done_after) {
+    Machine machine(HOLD_LIMIT_WAITS, true);
+    EXPECT_EQ(machine.Step(true, true, false), Action::StartHold);
+    for (int waits = 1;; ++waits)
+    {
+      const Action action = machine.Step(true, waits < done_after, true);
+      if (action == Action::Release)
+        return waits;
+      EXPECT_EQ(action, Action::Wait);
+    }
+  };
+  EXPECT_EQ(waits_for(1), 2);
+  EXPECT_EQ(waits_for(2), 2);
+  EXPECT_EQ(waits_for(3), 4);
+  EXPECT_EQ(waits_for(31), 48);
+  EXPECT_EQ(waits_for(36), 48);
+  EXPECT_EQ(waits_for(50), 50);
+}

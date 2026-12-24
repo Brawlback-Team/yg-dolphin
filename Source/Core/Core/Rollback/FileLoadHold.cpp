@@ -20,6 +20,7 @@
 #include "Core/Orca/Profile.h"
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Rollback.h"
 #include "Core/System.h"
@@ -203,6 +204,31 @@ std::optional<Layout> ParseLayout(const picojson::value& block)
     }
     l.wake = wake;
   }
+  if (const auto it = o.find("finish"); it != o.end())
+  {
+    if (!it->second.is<picojson::object>())
+      return std::nullopt;
+    const auto& f = it->second.get<picojson::object>();
+    Layout::Finish finish;
+    const std::pair<const char*, u32*> finish_words[] = {
+        {"start", &finish.start}, {"start_word", &finish.start_word},
+        {"done", &finish.done},   {"done_word", &finish.done_word},
+        {"sleep", &finish.sleep}, {"mark", &finish.mark},
+    };
+    for (const auto& [key, out] : finish_words)
+    {
+      const auto value = Field(f, key);
+      if (!value)
+        return std::nullopt;
+      *out = *value;
+    }
+    if (!IsGameAddress(finish.start) || !IsGameAddress(finish.done) ||
+        !IsGameAddress(finish.sleep) || finish.mark == 0 || finish.mark >= l.request_size)
+    {
+      return std::nullopt;
+    }
+    l.finish = finish;
+  }
   return l;
 }
 
@@ -272,12 +298,18 @@ std::optional<std::vector<u32>> PendingRequests(const Layout& layout, const Read
   return pending;
 }
 
+bool MayEndHold(int waits)
+{
+  return waits >= HOLD_LENGTHS.back() ||
+         std::find(HOLD_LENGTHS.begin(), HOLD_LENGTHS.end(), waits) != HOLD_LENGTHS.end();
+}
+
 Action Machine::Step(bool active, bool pending, bool back_from_wait)
 {
   if (m_holding && back_from_wait)
   {
     ++m_waits;
-    if (!pending)
+    if (!pending && (!m_fixed_lengths || MayEndHold(m_waits)))
     {
       m_holding = false;
       return Action::Release;
@@ -364,6 +396,7 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
     WARN_LOG_FMT(ROLLBACK, "File load hold dropped: its wait did not come back");
   }
   const int frame = static_cast<int>(CurrentMeleeGameFrame(system));
+  s.machine.SetFixedLengths(DevicePause::Enabled());
   const Action action = s.machine.Step(active, pending && !pending->empty(), back_from_wait);
 
   const auto manager = read32(layout.manager);
@@ -386,6 +419,7 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
   const auto finish = [&](const char* how) {
     PutBack(s.registers, ppc);
     ppc.pc = ppc.npc = hook;
+    DevicePause::HoldReleased(system);
     s_holding.store(false, std::memory_order_relaxed);
     const double ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s.started)
@@ -403,9 +437,13 @@ bool OnBoundary(const Core::CPUThreadGuard& guard)
     return false;
   case Action::Run:
     set_thread(true);
+    // Its sleep dates from its last hold, which a machine that rolled back ran more than once.
+    if (layout.wake && DevicePause::Enabled())
+      WakeFileThread(guard, *layout.wake);
     return false;
   case Action::StartHold:
   {
+    DevicePause::HoldStarted(system);
     s.registers = Keep(ppc);
     s.started = std::chrono::steady_clock::now();
     s.requests.clear();
