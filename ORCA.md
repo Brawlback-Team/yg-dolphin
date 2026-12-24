@@ -532,6 +532,7 @@ The header documents every knob; the main ones:
 | `YG_THROTTLE=1` | Run in real time instead of unthrottled. |
 | `YG_GAMEPLAY_ONLY=1`/`0` | [Match-only snapshots](#match-only-snapshots-brawl-and-project) on or off, whatever the profile says. |
 | `YG_GAMEPLAY_REGIONS=<name or file>` | Another list of match memory than `brawl-gameplay`; turns match-only snapshots on. |
+| `YG_SKIP_GUEST_RENDER=0`/`1`/`2` | Skip Brawl's draws on no re-run frame, all but the last, or all. |
 | `YG_FILE_HOLD=0` | No hold at file loads with match-only snapshots. Part of the compatibility key. |
 | `YG_GPTRACE=<file>` | Writes each match frame's state hash, to compare two runs. |
 | `YG_SCENES=1`, `YG_RESULTS=1` | Log scene changes and each game's result. |
@@ -732,7 +733,11 @@ and the main thread's registers and clock. The list is adapted from
   sounds are put back. So the sounds each frame starts are written down: a re-run that starts the same
   one gets it back instead of a second copy, and one the re-run no longer starts is stopped
   (`Rollback/SoundLedger.*`). The sound chip stands still during a re-run.
-- Project+ 3.2.1's profile turns match-only snapshots on.
+- **No drawing.** A re-run frame that another follows is never shown, so Brawl's own layer draws, shadow
+  pass and screen copies are switched off for it and put back before anything is saved or loaded
+  (`GuestRenderSkip`, adapted from Brawl Online). `SkipGuestRender = 1` in a profile;
+  `YG_SKIP_GUEST_RENDER=2` skips the last re-run frame too, `0` none.
+- Project+ 3.2.1's profile turns match-only snapshots and the skipped draws on.
 
 ## Determinism across hosts
 

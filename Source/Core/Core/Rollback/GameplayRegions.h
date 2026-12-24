@@ -99,12 +99,20 @@ void FlushGameplayTrace();
 // Clears g_gfSceneRoot's layer draw bits, shadow bit, and EFB copy slots before skipped re-run
 // passes, leaving nw4r::ef updates intact, and restores them at the next loop top before any
 // save or load observes them.
-// YG_SKIP_GUEST_RENDER: 0 = off (default), 1 = intermediate re-runs only, 2 = all re-run passes.
+// SkipGuestRender in the profile or YG_SKIP_GUEST_RENDER: 0 = off, 1 = intermediate re-runs only,
+// 2 = all re-run passes.
 namespace GuestRenderSkip
 {
 int Mode();
+// Whether the frame about to run skips its draws: a re-run pass `mode` covers, while the desync
+// check compares match state (gameplay_checksum) and loads restore only gameplay state
+// (gameplay_snapshots).
+bool Wanted(int mode, bool resimulating, bool intermediate, bool gameplay_checksum,
+            bool gameplay_snapshots);
 void Suppress(Core::System& system);
 void Restore(Core::System& system);
+// Forgets the cleared bits of a frame the game was stopped in: they belong to RAM that is gone.
+void Forget();
 u64 SkippedPasses();
 }  // namespace GuestRenderSkip
 }  // namespace Rollback

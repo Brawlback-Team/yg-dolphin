@@ -1239,14 +1239,14 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
 
   // Skip host rendering for re-run frames. The emulated GPU still runs, so RAM and timing match.
   VideoCommon_SetSkipRender(IsResimulating() || Orca::TestSkipRender());
-  // Guest-side scene draw skipping: clears g_gfSceneRoot layer draw bits, shadow pass, and EFB
-  // copy slots while leaving nw4r::ef updates intact.
-  if (const int skip_mode = GuestRenderSkip::Mode(); skip_mode > 0)
+  // Only while the desync check compares match state instead of all RAM: skipped EFB copies leave
+  // texture bytes in RAM that differ from a peer that did not re-run, which a RAM checksum would
+  // report as a desync.
+  if (const int skip_mode = GuestRenderSkip::Mode(); skip_mode > 0 &&
+      GuestRenderSkip::Wanted(skip_mode, IsResimulating(), IsResimIntermediate(),
+                              UsesGameplayChecksum(guard.GetSystem()), Cow::HasTrackedRegions()))
   {
-    const bool should_skip =
-        (skip_mode >= 2 && IsResimulating()) || (skip_mode == 1 && IsResimIntermediate());
-    if (should_skip && IsInMeleeGameplay(guard.GetSystem(), 1))
-      GuestRenderSkip::Suppress(guard.GetSystem());
+    GuestRenderSkip::Suppress(guard.GetSystem());
   }
   s_frame_shown = !IsResimulating();
   // The app's activity lines read this machine's controllers before a frame that runs for the

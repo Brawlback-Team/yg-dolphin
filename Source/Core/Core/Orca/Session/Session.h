@@ -91,6 +91,9 @@ public:
   virtual void SetPads(int frame, const Pads& pads) = 0;
   // True while already-shown frames are re-run (the emulator skips rendering).
   virtual void SetResimulating(bool resimulating) = 0;
+  // True while a re-run frame runs that another re-run frame follows, so its picture is never shown
+  // (set with SetPads, before the frame runs).
+  virtual void SetResimIntermediate(bool intermediate) {}
   // A hash of the saved state at the start of `frame`, for desync detection (nullopt if not saved).
   // Only asked every Config::checksum_every frames; it may be computed at Save time.
   virtual std::optional<u64> SnapshotChecksum(int frame) = 0;
