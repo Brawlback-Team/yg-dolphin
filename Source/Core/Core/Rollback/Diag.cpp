@@ -263,7 +263,7 @@ void LogSummary()
   {
     const auto& k = s_snap.ring_loads_kept;
     NOTICE_LOG_FMT(ROLLBACK,
-                   "Diag ring loads: {}, ms {}; 4 KB blocks restored {}; JIT blocks dropped per "
+                   "Diag ring loads: {}, ms {}; pages put back {}; JIT blocks dropped per "
                    "load {}",
                    s_snap.ring_loads.size(), Describe(s_snap.ring_loads),
                    Describe(s_snap.ring_load_blocks), Describe(s_snap.ring_load_jit_dropped));
@@ -345,11 +345,11 @@ void AddCowSave(double state_ms, double protect_ms)
   ++s_snap.cow_saves;
 }
 
-void AddRingLoad(double ms, std::size_t changed_blocks, Rollback::CodeKept kept,
+void AddRingLoad(double ms, u64 pages_put_back, Rollback::CodeKept kept,
                  std::size_t blocks_dropped)
 {
   s_snap.ring_loads.push_back(static_cast<float>(ms));
-  s_snap.ring_load_blocks.push_back(static_cast<float>(changed_blocks));
+  s_snap.ring_load_blocks.push_back(static_cast<float>(pages_put_back));
   s_snap.ring_load_jit_dropped.push_back(static_cast<float>(blocks_dropped));
   const auto index = static_cast<std::size_t>(kept);
   if (index < s_snap.ring_loads_kept.size())

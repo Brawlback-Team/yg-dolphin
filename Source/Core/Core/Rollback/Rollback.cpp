@@ -13,6 +13,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 
 #include <xxh3.h>
 
@@ -59,6 +60,7 @@
 #include "InputCommon/ControlReference/ControlReference.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 #include "InputCommon/LocalInput.h"
+#include "VideoCommon/Fifo.h"
 #include "VideoCommon/TextureCacheBase.h"
 #include "VideoCommon/VideoState.h"
 
@@ -70,6 +72,12 @@ std::atomic<bool> s_in_snapshot{false};
 std::atomic<bool> s_resimulating{false};
 // Whether the frame now running is rendered, for the overlay's frame meter. CPU thread only.
 bool s_frame_shown = true;
+// The copy-on-write snapshot the last Save took (0: none, or forgotten) and the emulated ticks
+// then. A load may tell Cow::Restore that RAM is unchanged since it only while no guest code has
+// run since (same ticks); Cow ignores it unless that snapshot is still its newest. Forgotten at
+// each boundary's start and end (boundary code writes RAM) and by every load. CPU thread only.
+u64 s_clean_cow_id = 0;
+u64 s_clean_ticks = 0;
 // Emulated ticks and host time when the frame now running began (after any load at its boundary),
 // ticks 0 if unknown; how long the game held the shown frame that just ended (Events::GameHeldMs),
 // and the fraction of a frame held over to the next hold. CPU thread only.
@@ -337,6 +345,7 @@ void SnapshotRing::Reset(Core::System& system)
   }
   Cow::Disarm(this);
   m_cow.reset();
+  s_clean_cow_id = 0;
   m_next = 0;
   // A worker checksum still running is abandoned with the snapshots; a later session's frame of
   // the same number must not take its result.
@@ -390,11 +399,14 @@ bool SnapshotRing::Save(Core::System& system, s64 frame, bool portable)
     slot->cow_id = Cow::Snapshot();
   if (slot->cow_id != 0)
   {
+    s_clean_cow_id = slot->cow_id;
+    s_clean_ticks = system.GetCoreTiming().GetTicks();
     if (Diag::SnapTime())
       Diag::AddCowSave(ms(t0, t1), ms(t1, std::chrono::steady_clock::now()));
   }
   else
   {
+    s_clean_cow_id = 0;
     Diag::CopyRam(&slot->mem1, memory.GetRAM(), memory.GetRamSize());
     const auto t2 = std::chrono::steady_clock::now();
     if (memory.GetEXRAM())
@@ -467,6 +479,8 @@ bool SnapshotRing::Load(Core::System& system, s64 frame)
 
 bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
 {
+  // A load writes RAM (and may set the ticks back), so only this one may use the last save's word.
+  const u64 clean_cow_id = std::exchange(s_clean_cow_id, 0);
   Slot* slot = Find(frame);
   if (!slot || slot->devices->state_size == 0)
   {
@@ -486,28 +500,54 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
   CodeKeepCheck code(jit, rule != KeepRule::Old && slot->jit_generation != 0 &&
                               slot->jit_generation == JitInterface::CodeGeneration());
   std::vector<u32> changed_blocks;  // 4 KB, by physical address
+  const u64 put_back_before = Diag::SnapTime() ? Cow::GetCounters().pages_put_back : 0;
   if (slot->cow_id != 0)
   {
+    const bool keep_by_code = code.Possible() && rule == KeepRule::AllButChangedCode;
+    const u32 cow_page_size = static_cast<u32>(Cow::PageSize());
+    // The GPU thread of next-gen dual core can write RAM (EFB copies) at any time.
+    const bool live_clean = clean_cow_id != 0 &&
+                            s_clean_ticks == system.GetCoreTiming().GetTicks() &&
+                            (!system.IsDualCoreMode() || !system.GetFifo().DualCoreNG());
+    const u64 live_unchanged_since = live_clean ? clean_cow_id : 0;
+    Cow::ChangedBlock on_changed;
+    Cow::ReportPageFilter report_page;
+    if (keep_by_code)
+    {
+      // Only a page that holds compiled code needs a look.
+      on_changed = [&](u32 physical, u32 length, const u8* live, const u8* saved) {
+        code.Compare(physical, live, saved, length);
+      };
+      report_page = [&jit, cow_page_size](u32 physical_page) {
+        return jit.MayHaveCompiledCodeInPageRange(physical_page, cow_page_size);
+      };
+    }
+    else
+    {
+      on_changed = [&](u32 physical, u32 length, const u8* live, const u8* saved) {
+        code.Compare(physical, live, saved, length);
+        const u32 block = physical & ~static_cast<u32>(RESTORE_PAGE - 1);
+        if (changed_blocks.empty() || changed_blocks.back() != block)
+          changed_blocks.push_back(block);
+      };
+    }
+    const auto alongside = [&] {
+      std::memcpy(memory.GetL1Cache(), slot->devices->l1_cache.data(),
+                  slot->devices->l1_cache.size());
+    };
     // The undo logs of this snapshot and every newer one list exactly the pages written since.
-    if (!Cow::Restore(
-            slot->cow_id,
-            [&](u32 physical, u32 length, const u8* live, const u8* saved) {
-              code.Compare(physical, live, saved, length);
-              const u32 block = physical & ~static_cast<u32>(RESTORE_PAGE - 1);
-              if (changed_blocks.empty() || changed_blocks.back() != block)
-                changed_blocks.push_back(block);
-            },
-            [&] {
-              std::memcpy(memory.GetL1Cache(), slot->devices->l1_cache.data(), slot->devices->l1_cache.size());
-            }))
+    if (!Cow::Restore(slot->cow_id, on_changed, alongside, report_page, live_unchanged_since))
     {
       ERROR_LOG_FMT(CORE, "Rollback: the copy-on-write snapshot for frame {} is gone", frame);
       return false;
     }
-    // Granules of one page can come in more than one run.
-    std::sort(changed_blocks.begin(), changed_blocks.end());
-    changed_blocks.erase(std::unique(changed_blocks.begin(), changed_blocks.end()),
-                         changed_blocks.end());
+    if (!changed_blocks.empty())
+    {
+      // Granules of one page can come in more than one run.
+      std::sort(changed_blocks.begin(), changed_blocks.end());
+      changed_blocks.erase(std::unique(changed_blocks.begin(), changed_blocks.end()),
+                           changed_blocks.end());
+    }
   }
   else
   {
@@ -591,7 +631,9 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
   {
     Diag::AddRingLoad(
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-        changed_blocks.size(), kept, blocks_dropped);
+        slot->cow_id != 0 ? Cow::GetCounters().pages_put_back - put_back_before :
+                            changed_blocks.size(),
+        kept, blocks_dropped);
   }
   return true;
 }
@@ -795,6 +837,7 @@ int LastFrameHeldFrames()
 void OnFrameBoundary(const Core::CPUThreadGuard& guard)
 {
   HostFloatScope host_float(guard.GetSystem().GetPPCState());
+  s_clean_cow_id = 0;
   // A launcher profile's hook is installed before its loader puts the game in RAM; until then,
   // whatever runs at that address is not the game's frame loop.
   if (const Orca::Profile* profile = Orca::ActiveProfile();
@@ -943,5 +986,6 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
     Orca::Activity::OnBoundary(!IsResimulating());
   s_frame_start_ticks = guard.GetSystem().GetCoreTiming().GetTicks();
   s_frame_start_wall = std::chrono::steady_clock::now();
+  s_clean_cow_id = 0;
 }
 }  // namespace Rollback
