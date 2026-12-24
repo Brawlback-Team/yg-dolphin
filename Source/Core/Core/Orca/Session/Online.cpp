@@ -499,6 +499,15 @@ void ReportDesync()
     room->ReportDesync();
 }
 
+void LeaveForDesync()
+{
+  if (const auto room = Room())
+  {
+    room->ReportDesync();
+    room->SetLeaveReason("desync");
+  }
+}
+
 void ReportStall()
 {
   if (const auto room = Room(); room && room->Queue() == "ranked" && room->MatchLive())
@@ -934,11 +943,7 @@ bool ReportSessionEnd(const std::string& session_error, bool from_peer)
   // report the same thing.
   if (IsDesync(session_error))
   {
-    if (room)
-    {
-      room->ReportDesync();
-      room->SetLeaveReason("desync");
-    }
+    LeaveForDesync();
     Status::Report("desync", "Your games went out of sync, so the match ended");
     return true;
   }

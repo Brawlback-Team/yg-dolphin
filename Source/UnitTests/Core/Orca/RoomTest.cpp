@@ -2496,6 +2496,27 @@ TEST(OrcaRoomResilience, WaitingJoinerRequestsResumeOnBackAndReceivesAKeyframe)
   EXPECT_EQ(trace[10].events[0].keyframe.id, "replay-300-01234567");
 }
 
+// A player who leaves and joins again at once still gets the last packets of the host's session from
+// before. They must not reach the session that starts from the host's new offer.
+TEST(OrcaRoomResilience, KeyframeOfferDropsTheHostsEarlierPackets)
+{
+  ScopedEnv session("ORCA_SESSION", "1");
+  ScopedEnv delay("ORCA_TEST_NET_DELAY_MS", "10");
+  ScopedEnv jitter("ORCA_TEST_NET_JITTER_MS", "0");
+  const std::string offer = fmt::format(R"({{"t":"msg","from":"peer","d":{{"k":"kf",
+      "f":300,"n":1,"id":"replay-300-01234567","x":"0123456789abcdef","key":"{}"}}}})",
+      std::string(64, '0'));
+  const auto trace = TraceRoomForTest(TraceOptions(), {
+      {RK::Message, 0, RosterMessage("welcome")}, {RK::Message, 0, PeerHello()},
+      {RK::SocketMessage, 100, PeerPacket()}, {RK::SocketMessage, 100, PeerPacket()},
+      {RK::SocketMessage, 100, offer}, {RK::SocketMessage, 100, PeerPacket()},
+      {RK::FlushHeld, 1000},
+  });
+  ASSERT_EQ(trace[6].events.size(), 1u);
+  EXPECT_EQ(trace[6].events[0].kind, PeerEvent::Kind::Keyframe);
+  EXPECT_EQ(trace[6].packets.size(), 1u);
+}
+
 TEST(OrcaRoomResilience, ReconnectDeadlineAndInputTimeoutDoNotRestartOnRetry)
 {
   const auto start = RoomClock::time_point{};

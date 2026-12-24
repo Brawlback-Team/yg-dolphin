@@ -7378,6 +7378,10 @@ struct YouGameRoom::Impl
       }
       if (repeat)
         return;
+      // The host's session for this player starts after its offer. A player back within a moment
+      // also gets the last packets of the host's session before it, and their higher sequence
+      // numbers would make every packet of the new one count as old.
+      ForgetPackets(id);
       peer.keyframe = *info;
       peer.resume_requested = false;
       Emit({PeerEvent::Kind::Keyframe, peer.slot, true, peer.name, {}, std::move(*info)});

@@ -884,6 +884,13 @@ same move from its own origin. So is a new seed for the game's random numbers
   is `DecideFreshStart`, a pure function. Never in a session.
 - **Where to.** A queue room: its Casual or Ranked select. A friend: the Casual or Ranked select the
   host is on, so Play again re-arms there once the friend leaves; otherwise With Friends.
+- **Out of step in the menus.** With match-only snapshots, when the games of a two-player friends room
+  disagree outside a fight (a checksum differs), the match does not end: the friend leaves, joins the
+  same room again and rebuilds the host's game in place from its inputs, so results and the winner's
+  mark stay. If the rebuild gives another game than the host's, the host's own is the odd one: the
+  friend joins once more and the host makes a fresh start. At most two joins in two minutes
+  (`MenuResync`); after that, in a fight, in queue rooms and in doubles rooms a desync ends the match
+  as before. The host plays on meanwhile. To test: `ORCA_UX_PROBE` writes to one game's memory.
 - **Declared origins.** These packs restore the declared start point without a menu exit or seed.
   Friends join in place through three minutes of emulated play; after that the solo host resets
   before the join. This bounds the replay while avoiding frequent restarts in games without a
