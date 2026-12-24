@@ -36,7 +36,8 @@ class IOFile;
 
 // Saved matches and live watching (Session/Keyframe.h "Replay streams"). A player's Orca writes its
 // history's final frames to a replay stream as they settle; a watcher or a saved replay plays one
-// back from this machine's own origin. Labeled recordings skip RAM checksum comparison. A watcher
+// back from this machine's own origin. In a Brawl match both hash the gameplay state every 60
+// frames (GameplayStateHash), and a playback that differs ends "orca replay done fail". A watcher
 // plays a stream that is still growing: it is no seat in the match, so it can't slow or change it.
 //
 // The product switch: with the app's "record" cap (Orca/Status.h), every match runs a room-only
@@ -155,7 +156,7 @@ public:
   // Test writers always record. Product writers follow the current room's choice.
   bool RecordingWanted() const;
   // Appends `replay`'s frames before `end` (all final) with the checksums among `checksums`
-  // (frame: full-RAM checksum after its hook) that they cover,
+  // (frame: GameplayStateHash after its hook, in a match) that they cover,
   // at most every 6 frames or 100 ms. `live`
   // is this machine's own newest frame, for watchers. A history other than the one being written
   // begins another file. False once writing failed.

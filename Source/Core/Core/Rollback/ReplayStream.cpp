@@ -39,6 +39,7 @@
 #include "Core/Orca/Status.h"
 #include "Core/Orca/UX/Probe.h"
 #include "Core/Orca/UX/Chat.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/System.h"
 
 namespace Rollback::ReplayStream
@@ -1343,7 +1344,9 @@ void Player::Finish(const PlayerHost& host, bool ok, const std::string& why)
   if (m_reader && m_reader->UnverifiedBefore() > m_reader->Archive().first_frame + 60)
     NOTICE_LOG_FMT(ROLLBACK, "Replay: unverified prefix before frame {}", m_reader->UnverifiedBefore());
   std::string_view comparison = "checksums compared";
-  if (m_labeled_recording)
+  if (m_reader && m_reader->Info() && m_reader->Info()->seat_labels)
+    comparison = m_checked ? "match checksums compared" : "no match checksums to compare";
+  else if (m_labeled_recording)
     comparison = "checksums not compared (labeled recording)";
   else if (m_product && m_names)
     comparison = "checksums not compared (view names)";
@@ -1360,7 +1363,10 @@ void Player::Finish(const PlayerHost& host, bool ok, const std::string& why)
   m_over = true;
   if (m_product)
     Broadcast::StopReplay();
-  host.stop(ok ? "The replay is over; " + std::string(comparison) :
+  host.stop(ok && m_mismatched > 0 ?
+                 "The replay is over; it differs from the recording from frame " +
+                     std::to_string(m_first_mismatch) :
+             ok ? "The replay is over; " + std::string(comparison) :
                  "The replay couldn't be played: " + why);
 }
 
@@ -1717,13 +1723,16 @@ std::optional<int> Player::Step(Core::System& system, const PlayerHost& host, in
     Orca::Net::ReplayScope scope(&view, true, true, m_product && m_names.has_value(), true);
     on_frame(frame, true, *view.ports, false);
   }
-  // Names are also copied/rendered by the game outside Orca's writes. Labeled recordings
-  // and view-time names cannot reproduce the live run's full RAM.
+  // Names are also copied/rendered by the game outside Orca's writes, so labeled recordings and
+  // view-time names cannot reproduce the live run's full RAM. A recording with the header flag
+  // holds the gameplay state of its matches instead, which has no names in it.
+  const bool gameplay_state = m_reader->Info()->seat_labels;
   if (const auto it = m_reader->Checksums().find(frame);
-      it != m_reader->Checksums().end() && !m_labeled_recording && !record->ports->empty() &&
-      !(m_product && m_names))
+      it != m_reader->Checksums().end() &&
+      (gameplay_state ||
+       (!m_labeled_recording && !record->ports->empty() && !(m_product && m_names))))
   {
-    const u64 hash = MemoryChecksum(system);
+    const u64 hash = gameplay_state ? GameplayStateHash(system) : MemoryChecksum(system);
     ++m_checked;
     if (hash != it->second)
     {

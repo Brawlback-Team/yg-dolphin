@@ -61,7 +61,7 @@ std::string KeyframeHash(const std::vector<u8>& blob);
 // ---- Replay streams: saved matches and live watching ----
 // A replay stream is a file, or bytes on the wire, that grows while a match is played: a header,
 // then chunks of the match's final frames (every seat's confirmed inputs and the typed UI events,
-// the same records a drop-in join replays), each carrying the session's RAM checksums for the
+// the same records a drop-in join replays), each carrying the matches' checksums for the
 // frames it covers. Any prefix that ends on a chunk is a complete replay up to that frame, so the
 // same bytes serve a saved replay and a live watcher a few frames behind. Inputs only: never RAM
 // images, NAND files or addresses, as for a join.
@@ -77,7 +77,8 @@ struct ReplayStreamInfo
   // This process's history count: a fresh start or a join starts another.
   u32 segment = 0;
   std::string room;
-  // Seat labels differ from the live names in RAM, including game-owned copies.
+  // Seat labels differ from the live names in RAM, including game-owned copies. The checksums are
+  // then of the gameplay state in matches (GameplayStateHash), otherwise of all of RAM.
   bool seat_labels = false;
 };
 
@@ -88,7 +89,7 @@ struct ReplayChunk
   // watcher knows how far behind the match itself it is, not only behind the stream.
   int live = 0;
   std::vector<ReplayFrame> frames;
-  // (frame, RamChecksum of the state at that frame's start, after its hook), from the session.
+  // (frame, checksum of the state at that frame's start, after its hook): see seat_labels.
   std::vector<std::pair<int, u64>> checksums;
 };
 

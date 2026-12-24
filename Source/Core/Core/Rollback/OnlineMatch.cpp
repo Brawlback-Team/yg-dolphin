@@ -67,6 +67,7 @@
 #include "Core/Orca/UX/SetEnd.h"
 #include "Core/Orca/UX/UX.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Harness.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/ReplayStream.h"
@@ -630,7 +631,7 @@ struct Match
 // Desyncs this process has seen across all matches (the stats line's "ds").
 int s_desyncs = 0;
 
-// Runs the trusted frame hook and retains full-RAM hashes for unlabeled histories.
+// Runs the trusted frame hook and keeps the checksums a playback compares (ReplayStream.cpp).
 void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimulating,
                      const std::vector<Orca::Events::PortInfo>& ports, bool read_own,
                      const FrameHook& on_frame, bool restored = false)
@@ -639,21 +640,20 @@ void ReplayFrameHook(Core::System& system, Match& match, int frame, bool resimul
   if (restored)
     replay.checksums.erase(replay.checksums.lower_bound(frame), replay.checksums.end());
   on_frame(frame, resimulating, ports, read_own);
-  if (frame % 60 == 0 && replay.first_frame >= 0)
-  {
-    // These extra RAM scans are only for recordings. During a long drop-in replay
-    // the writer isn't pumping yet. A recording enabled later uses seat labels and
-    // doesn't compare historical RAM hashes. AdvanceReplay always checks the target
-    // independently, and the live Session keeps its own snapshot checksums.
-    // Machines can join or leave during the rebuild. Read the current roster here.
-    if (match.replaying && Orca::Online::RoomMultiPeerDoubles() &&
-        (!match.replay_out || !match.replay_out->RecordingWanted()))
-      return;
-    auto& memory = system.GetMemory();
-    replay.checksums[frame] = RamChecksum(
-        {memory.GetRAM(), memory.GetRamSize()},
-        {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
-  }
+  if (frame % 60 != 0 || replay.first_frame < 0)
+    return;
+  // These extra RAM scans are only for recordings. During a long drop-in replay
+  // the writer isn't pumping yet. A recording enabled later uses seat labels and
+  // doesn't compare historical RAM hashes. AdvanceReplay always checks the target
+  // independently, and the live Session keeps its own snapshot checksums.
+  // Machines can join or leave during the rebuild. Read the current roster here.
+  if (match.replaying && Orca::Online::RoomMultiPeerDoubles() &&
+      (!match.replay_out || !match.replay_out->RecordingWanted()))
+    return;
+  // Only the gameplay state of a match: a playback shows seat labels for names, so the rest of RAM
+  // differs there, and a re-run with gameplay-only snapshots restores only part of it.
+  if (IsInMeleeGameplay(system, 30))
+    replay.checksums[frame] = GameplayStateHash(system);
 }
 
 // The local pad the last boundary read, for set over's B and Start.

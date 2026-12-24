@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "AudioCommon/NullSoundStream.h"
@@ -37,6 +38,7 @@
 #include "Core/Orca/Status.h"
 #include "Core/Orca/UX/UX.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/Rollback/Rollback.h"
 #include "Core/Rollback/ReplayStream.h"
@@ -576,7 +578,8 @@ TEST_F(OrcaSnapshot, LegacyMenuDeadlineDoesNotPrintAPackReport)
   EXPECT_EQ(Orca::Status::ExitCode(), 0);
 }
 
-TEST_F(OrcaSnapshot, LabeledReplaySkipsHashesWithAndWithoutViewNames)
+// Names differ between the live run and a playback; the gameplay state must not.
+TEST_F(OrcaSnapshot, LabeledReplayComparesGameplayStateWhateverTheNames)
 {
   SetSession("1");
   m_system.GetPPCState().msr.DR = 0;
@@ -603,7 +606,12 @@ TEST_F(OrcaSnapshot, LabeledReplaySkipsHashesWithAndWithoutViewNames)
   Orca::UX::GuardMemory memory(guard);
   ASSERT_TRUE(memory.Valid(0x1000));
   std::string shown;
+  int diverge_at = -1;
   const Rollback::OnlineMatch::FrameHook hook = [&](int frame, bool, const auto& ports, bool) {
+    // The game's random seed, part of the gameplay state.
+    constexpr u32 SEED = 0x5A00BC;
+    const bool diverged = diverge_at >= 0 && frame >= diverge_at;
+    memory.Write32(SEED, static_cast<u32>(frame) + (diverged ? 1 : 0));
     shown = ports.empty() ? "" : ports.at(0).name;
     for (size_t i = 0; i <= shown.size(); ++i)
       memory.Write8(0x1000 + static_cast<u32>(i),
@@ -625,7 +633,7 @@ TEST_F(OrcaSnapshot, LabeledReplaySkipsHashesWithAndWithoutViewNames)
     replay.frames.push_back(record);
     hook(frame, false, *record.ports, false);
     if (frame % 60 == 0)
-      replay.checksums[frame] = Rollback::RamChecksum({ram.GetRAM(), ram.GetRamSize()}, {});
+      replay.checksums[frame] = Rollback::GameplayStateHash(m_system);
   }
   EXPECT_EQ(shown, "Alice");
   const std::string base = m_dir + "/own";
@@ -647,11 +655,31 @@ TEST_F(OrcaSnapshot, LabeledReplaySkipsHashesWithAndWithoutViewNames)
   File::IOFile legacy_file(legacy, "wb");
   ASSERT_TRUE(legacy_file.WriteBytes(legacy_data.data(), legacy_data.size()));
   legacy_file.Close();
-  for (const auto [marked_labels, view_names] :
-       {std::pair{true, false}, {true, true}, {false, false}, {false, true}})
+  struct Case
   {
-    SCOPED_TRACE(marked_labels);
-    SCOPED_TRACE(view_names);
+    bool marked_labels;
+    bool view_names;
+    int diverge_at;
+    std::string stopped;
+    std::string verdict;
+  };
+  const std::string compared = "The replay is over; match checksums compared";
+  const std::string skipped = "The replay is over; checksums not compared (labeled recording)";
+  // Frames 60 and 120: a stream never carries its first frame's checksum.
+  const Case cases[] = {
+      {true, false, -1, compared, "done ok frames=121 checked=2 mismatched=0 first_mismatch=-1"},
+      {true, true, -1, compared, "done ok frames=121 checked=2 mismatched=0 first_mismatch=-1"},
+      {true, false, 90, "The replay is over; it differs from the recording from frame 120",
+       "done fail frames=121 checked=2 mismatched=1 first_mismatch=120"},
+      {false, false, -1, skipped, "done ok frames=121 checked=0 mismatched=0 first_mismatch=-1"},
+      {false, true, -1, skipped, "done ok frames=121 checked=0 mismatched=0 first_mismatch=-1"},
+  };
+  size_t lines_seen = Lines().size();
+  for (const auto& [marked_labels, view_names, diverge, expected_stop, verdict] : cases)
+  {
+    SCOPED_TRACE(
+        fmt::format("labels {} view names {} diverge {}", marked_labels, view_names, diverge));
+    diverge_at = diverge;
     set("ORCA_REPLAY_SOURCE", marked_labels ? marked : legacy);
     set("ORCA_REPLAY_NAMES", view_names ? "0 Viewer%20Name" : "");
     auto player = Rollback::ReplayStream::Player::FromEnv();
@@ -670,15 +698,12 @@ TEST_F(OrcaSnapshot, LabeledReplaySkipsHashesWithAndWithoutViewNames)
     for (int tick = 0; tick < 123 && !player->Over(); ++tick)
       player->Step(m_system, host, &running, origin_hash, 0, hook);
     EXPECT_TRUE(player->Over());
-    EXPECT_EQ(stopped, "The replay is over; checksums not compared (labeled recording)");
+    EXPECT_EQ(stopped, expected_stop);
     EXPECT_EQ(shown, view_names ? "Viewer Name" : "P1");
+    const std::string lines = Lines();
+    EXPECT_NE(lines.find(verdict, lines_seen), std::string::npos) << lines.substr(lines_seen);
+    lines_seen = lines.size();
   }
-  const std::string lines = Lines();
-  const std::string verdict = "orca replay done ok frames=121 checked=0 mismatched=0";
-  EXPECT_NE(lines.find("checksums not compared (labeled recording)"), std::string::npos);
-  const size_t first = lines.find(verdict);
-  ASSERT_NE(first, std::string::npos) << lines;
-  EXPECT_NE(lines.find(verdict, first + verdict.size()), std::string::npos) << lines;
 }
 
 TEST_F(OrcaSnapshot, UnlabeledReplayComparesFullRamUnlessViewNamesAreUsed)
