@@ -77,11 +77,11 @@ bool IsEnabled(HookFlag flag, PowerPC::CoreMode mode);
 
 // True for hooks that must see the exact emulated time when they run (the JIT settles the block's
 // pending cycles before calling them) or may move the CPU: the rollback frame boundary and the
-// device pause's hooks.
+// sound hooks.
 bool NeedsExactTime(u32 hook_index);
 
 // Set by those hooks when they moved pc and npc (a file-load hold sends the CPU to the game's
-// VIWaitForRetrace). A JIT runs the code after
+// VIWaitForRetrace; a re-run that reuses a sound skips the game's start). A JIT runs the code after
 // a Start hook in the same compiled block, where pc and npc are not read: after such a hook it
 // leaves the block for npc when this is set, and clears it.
 extern u8 g_leave_block_after_hook;

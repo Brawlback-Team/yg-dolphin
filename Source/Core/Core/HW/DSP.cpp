@@ -39,6 +39,7 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/Orca/Music.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/Rollback.h"
 #include "Core/System.h"
 
 namespace DSP
@@ -424,6 +425,9 @@ void DSPManager::UpdateDSPSlice(int cycles)
 // This happens at 4 khz, since 32 bytes at 4khz = 4 bytes at 32 khz (16bit stereo pcm)
 void DSPManager::UpdateAudioDMA()
 {
+  // The mixer drops what a re-run plays. Here that would be new sound, not a repeat: a gap is heard.
+  if (Rollback::HoldsSound())
+    return;
   static short zero_samples[8 * 2] = {0};
   if (m_audio_dma.AudioDMAControl.Enable)
   {

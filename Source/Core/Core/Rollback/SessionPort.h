@@ -18,6 +18,7 @@
 #include "Core/CoreTiming.h"
 #include "Core/Orca/Session/Session.h"
 #include "Core/Rollback/Rollback.h"
+#include "Core/Rollback/SoundLedger.h"
 #include "InputCommon/GCPadStatus.h"
 
 namespace Core
@@ -75,12 +76,17 @@ public:
   // The port of the running session, or null.
   static RingPort* Active();
 
+  // The sounds the session's frames started.
+  SoundLedger& Sounds() { return m_sounds; }
+
 private:
   Core::System& m_system;
   // Holds the newest max_rollback + 2 saves. That is enough: the session stalls once it is
   // max_rollback frames past the confirmed one, so any frame it loads or checksums has at most
   // max_rollback newer saves. This also holds with sparse snapshots (Config::snapshot_every).
   SnapshotRing m_ring;
+  SoundLedger m_sounds;
+  bool m_sound_hooks_set = false;
   int m_portable_frame = -1;
   // The block maps of the newest checksummed frames. The snapshot itself is gone by the time a
   // peer's checksum shows a desync, so each map is made with its checksum.

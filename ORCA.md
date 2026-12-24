@@ -728,6 +728,10 @@ and the main thread's registers and clock. The list is adapted from
   different rollbacks keep the same clocks and are still in step when the match ends. Disc reads then
   take no seek time, and a file load is reported as finished in the middle of a video frame. In the
   menus the checksum covers the scene and the game's global memory (`MenuStateHash`).
+- **Sounds.** The game's sound system goes on through a load, while the fighters' notes of their
+  sounds are put back. So the sounds each frame starts are written down: a re-run that starts the same
+  one gets it back instead of a second copy, and one the re-run no longer starts is stopped
+  (`Rollback/SoundLedger.*`). The sound chip stands still during a re-run.
 - Project+ 3.2.1's profile turns match-only snapshots on.
 
 ## Determinism across hosts

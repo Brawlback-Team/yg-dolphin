@@ -780,6 +780,8 @@ add_library(core
   Rollback/Rollback.h
   Rollback/SessionPort.cpp
   Rollback/SessionPort.h
+  Rollback/SoundLedger.cpp
+  Rollback/SoundLedger.h
   State.cpp
   State.h
   SyncIdentifier.h

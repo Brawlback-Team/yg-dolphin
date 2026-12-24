@@ -75,6 +75,8 @@ namespace
 {
 std::atomic<bool> s_in_snapshot{false};
 std::atomic<bool> s_resimulating{false};
+// The last snapshot load was gameplay-only (CPU thread).
+bool s_loaded_gameplay_only = false;
 // Whether the frame now running is rendered, for the overlay's frame meter. CPU thread only.
 bool s_frame_shown = true;
 // The copy-on-write snapshot the last Save took (0: none, or forgotten) and the emulated ticks
@@ -308,6 +310,16 @@ bool InSnapshotDoState()
 bool IsResimulating()
 {
   return s_resimulating.load(std::memory_order_relaxed);
+}
+
+bool LoadedGameplayOnly()
+{
+  return s_loaded_gameplay_only;
+}
+
+bool HoldsSound()
+{
+  return s_loaded_gameplay_only && IsResimulating();
 }
 
 void SetResimulating(bool resimulating)
@@ -669,6 +681,8 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
     ERROR_LOG_FMT(CORE, "Rollback: no snapshot for frame {}", frame);
     return false;
   }
+
+  s_loaded_gameplay_only = slot->gameplay_only;
 
   // Restore RAM before device state: some devices (emulated Bluetooth) re-parse pending IOS
   // requests from RAM while loading, and live RAM may already hold a newer reply. The device-state
