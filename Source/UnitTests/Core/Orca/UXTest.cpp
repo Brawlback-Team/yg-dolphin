@@ -3880,16 +3880,20 @@ TEST(OrcaUXNameTags, NothingOutsideTheCharacterSelectOrWhenItDoesNotLookRight)
 
 namespace
 {
-// An adapter report: the header byte, then each port's bytes.
-std::array<u8, AdapterReports::REPORT_SIZE>
-AdapterReport(std::array<std::array<u8, AdapterReports::PORT_SIZE>, AdapterReports::PORTS> ports)
+// An adapter report: the header byte, then each port's bytes. Every controller rests at `origin`.
+GCAdapter::Report
+AdapterReport(std::array<std::array<u8, GCAdapter::REPORT_PORT_SIZE>, GCAdapter::REPORT_PORTS> ports,
+              GCAdapter::Origin origin = {128, 128, 128, 128, 0, 0})
 {
-  std::array<u8, AdapterReports::REPORT_SIZE> report{0x21};
+  GCAdapter::Report report;
+  report.data[0] = 0x21;
   for (size_t i = 0; i < ports.size(); ++i)
   {
     std::copy(ports[i].begin(), ports[i].end(),
-              report.begin() + AdapterReports::HEADER_SIZE + AdapterReports::PORT_SIZE * i);
+              report.data.begin() + GCAdapter::REPORT_HEADER_SIZE + GCAdapter::REPORT_PORT_SIZE * i);
   }
+  report.origins.fill(origin);
+  report.age_ms = 1;
   return report;
 }
 constexpr std::array<u8, 9> EMPTY_PORT{};
@@ -3900,12 +3904,9 @@ TEST(OrcaUXAdapterReports, EveryPortWorksAndTheFirstConnectedOneIsTheLocalPad)
   const std::array<u8, 9> neutral{0x10, 0, 0, 128, 128, 128, 128, 0, 0};
   for (int port = 0; port < 4; ++port)
   {
-    AdapterReports reports;
     std::array<std::array<u8, 9>, 4> ports{};
-    ports[port] = neutral;
-    ASSERT_TRUE(reports.Read(AdapterReport(ports)));
     ports[port] = {0x10, 0xA5, 0x0A, 10, 250, 60, 200, 30, 240};
-    const auto choice = ChooseLocalPad(*reports.Read(AdapterReport(ports)), 1);
+    const auto choice = ChooseLocalPad(SnapshotFromAdapter(AdapterReport(ports)), 1);
     ASSERT_TRUE(choice) << port;
     EXPECT_EQ(choice->source, PadSource::Adapter);
     EXPECT_EQ(choice->index, port);
@@ -3914,51 +3915,42 @@ TEST(OrcaUXAdapterReports, EveryPortWorksAndTheFirstConnectedOneIsTheLocalPad)
     expected.isConnected = true;
     ExpectSame(choice->pad, expected);
   }
-  AdapterReports reports;
-  EXPECT_EQ(
-      ChooseLocalPad(*reports.Read(AdapterReport({EMPTY_PORT, EMPTY_PORT, neutral, neutral})), 1)
-          ->index,
-      2);
+  const Snapshot last_two =
+      SnapshotFromAdapter(AdapterReport({EMPTY_PORT, EMPTY_PORT, neutral, neutral}));
+  EXPECT_EQ(ChooseLocalPad(last_two, 1)->index, 2);
   // No controller on the adapter: Dolphin's own mapping.
-  EXPECT_FALSE(ChooseLocalPad(*reports.Read(AdapterReport({})), 1));
-  EXPECT_FALSE(reports.Read(std::array<u8, 5>{}));
+  EXPECT_FALSE(ChooseLocalPad(SnapshotFromAdapter(AdapterReport({})), 1));
 }
 
-TEST(OrcaUXAdapterReports, TheFirstReportAfterPluggingInIsNeutral)
+TEST(OrcaUXAdapterReports, SticksAndTriggersCountFromTheirOrigin)
 {
-  AdapterReports reports;
   const auto read = [&](std::array<u8, 9> port) {
-    return ChooseLocalPad(*reports.Read(AdapterReport({port, EMPTY_PORT, EMPTY_PORT, EMPTY_PORT})),
-                          1);
+    return ChooseLocalPad(
+               SnapshotFromAdapter(AdapterReport({port, EMPTY_PORT, EMPTY_PORT, EMPTY_PORT},
+                                                 {135, 120, 131, 125, 20, 25})),
+               1)
+        ->pad;
   };
-  const std::array<u8, 9> off_centre{0x10, 0, 0, 135, 120, 131, 125, 20, 25};
-  ExpectSame(read(off_centre)->pad, NeutralPad());
+  ExpectSame(read({0x10, 0, 0, 135, 120, 131, 125, 20, 25}), NeutralPad());
   // 50 to the right of that stick's own centre; the triggers' rest values don't count.
-  const auto moved = read({0x10, 0, 0, 185, 120, 131, 125, 120, 25});
-  EXPECT_EQ(moved->pad.stickX, 178);
-  EXPECT_EQ(moved->pad.stickY, 128);
-  EXPECT_EQ(moved->pad.triggerLeft, 100);
-  EXPECT_EQ(moved->pad.triggerRight, 0);
-  // Another controller in the same port has its own centre, also after the adapter was away.
-  EXPECT_FALSE(read(EMPTY_PORT));
-  const std::array<u8, 9> other{0x10, 0, 0, 122, 133, 128, 128, 5, 5};
-  ExpectSame(read(other)->pad, NeutralPad());
-  reports.Forget();
-  ExpectSame(read(off_centre)->pad, NeutralPad());
+  const GCPadStatus moved = read({0x10, 0, 0, 185, 120, 131, 125, 120, 25});
+  EXPECT_EQ(moved.stickX, 178);
+  EXPECT_EQ(moved.stickY, 128);
+  EXPECT_EQ(moved.triggerLeft, 100);
+  EXPECT_EQ(moved.triggerRight, 0);
 }
 
 TEST(OrcaUXAdapterReports, LocalPadReadsDolphinsAdapterWithoutTheApp)
 {
   StopControllerStream();
   const bool gate = ControlReference::GetInputGate();
-  std::optional<GCAdapter::Report> report = GCAdapter::Report{
-      AdapterReport({EMPTY_PORT, {0x10, 0, 0, 128, 128, 128, 128, 0, 0}, EMPTY_PORT, EMPTY_PORT}),
-      1};
+  std::optional<GCAdapter::Report> report =
+      AdapterReport({EMPTY_PORT, {0x10, 0, 0, 128, 128, 128, 128, 0, 0}, EMPTY_PORT, EMPTY_PORT});
   SetAdapterReportSource([&] { return report; });
   ControlReference::SetInputGate(true);
   ASSERT_TRUE(LocalPad());
   // The second port's first button byte.
-  report->data[AdapterReports::HEADER_SIZE + AdapterReports::PORT_SIZE + 1] = 0x01;
+  report->data[GCAdapter::REPORT_HEADER_SIZE + GCAdapter::REPORT_PORT_SIZE + 1] = 0x01;
   ASSERT_TRUE(LocalPad(true));
   EXPECT_EQ(LocalPad()->button, PAD_BUTTON_A);
   ASSERT_TRUE(LastLocalDevice());
@@ -3975,9 +3967,8 @@ TEST(OrcaUXAdapterReports, LocalPadReadsDolphinsAdapterWithoutTheApp)
   EXPECT_FALSE(LocalPad(true));
   EXPECT_FALSE(LastLocalDevice());
   // Under the app only its snapshots count, even before the first.
-  report = GCAdapter::Report{AdapterReport({std::array<u8, 9>{0x10, 1, 0, 128, 128, 128, 128, 0, 0},
-                                            EMPTY_PORT, EMPTY_PORT, EMPTY_PORT}),
-                             1};
+  report = AdapterReport(
+      {std::array<u8, 9>{0x10, 1, 0, 128, 128, 128, 128, 0, 0}, EMPTY_PORT, EMPTY_PORT, EMPTY_PORT});
   StartControllerStreamFromStdio();
   EXPECT_FALSE(LocalPad());
   StopControllerStream();

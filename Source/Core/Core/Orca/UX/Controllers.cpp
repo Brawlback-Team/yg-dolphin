@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
 
 #include <picojson.h>
@@ -402,21 +403,17 @@ GCPadStatus MapAdapterPort(const AdapterPort& port)
   return pad;
 }
 
-std::optional<Snapshot> AdapterReports::Read(std::span<const u8> report)
+Snapshot SnapshotFromAdapter(const GCAdapter::Report& report)
 {
-  if (report.size() != REPORT_SIZE)
-  {
-    Forget();
-    return std::nullopt;
-  }
   Snapshot snapshot;
   // One clock: the report's age is the snapshot's (ChooseLocalPad's `age_ms`).
   snapshot.sent_at = snapshot.received_at = 1;
   snapshot.owned = true;
-  for (size_t i = 0; i < m_origins.size(); ++i)
+  for (size_t i = 0; i < report.origins.size(); ++i)
   {
-    const std::span<const u8> wire =
-        report.subspan(HEADER_SIZE + PORT_SIZE * i, PORT_SIZE);
+    const auto wire = std::span(report.data)
+                          .subspan(GCAdapter::REPORT_HEADER_SIZE + GCAdapter::REPORT_PORT_SIZE * i,
+                                   GCAdapter::REPORT_PORT_SIZE);
     AdapterPort port;
     port.port = port.seat = static_cast<int>(i);
     port.connected = (wire[0] & 0x30) != 0;
@@ -426,13 +423,9 @@ std::optional<Snapshot> AdapterReports::Read(std::span<const u8> report)
       port.buttons = static_cast<u16>(wire[1] | (wire[2] & 0x0F) << 8);
       std::copy_n(wire.begin() + 3, port.axes.size(), port.axes.begin());
       std::copy_n(wire.begin() + 7, port.triggers.size(), port.triggers.begin());
-      if (!m_origins[i])
-        std::copy_n(wire.begin() + 3, 6, m_origins[i].emplace().begin());
-      port.origin = *m_origins[i];
-    }
-    else
-    {
-      m_origins[i].reset();
+      const GCAdapter::Origin& origin = report.origins[i];
+      port.origin = {origin.stick_x,    origin.stick_y,      origin.substick_x,
+                     origin.substick_y, origin.trigger_left, origin.trigger_right};
     }
     snapshot.ports.push_back(port);
   }

@@ -105,7 +105,8 @@ enum class ControllerType : u8
 
 static std::array<u8, SerialInterface::MAX_SI_CHANNELS> s_controller_rumble;
 
-constexpr size_t CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE = 37;
+constexpr size_t CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE = REPORT_SIZE;
+static_assert(REPORT_PORTS == SerialInterface::MAX_SI_CHANNELS);
 #if GCADAPTER_USE_LIBUSB_IMPLEMENTATION
 constexpr size_t CONTROLLER_OUTPUT_INIT_PAYLOAD_SIZE = 1;
 #endif
@@ -829,9 +830,9 @@ static void Reset()
 
   s_read_thread_has_init.Clear();
 
-  s_port_states.fill({});
   {
     std::lock_guard lk(s_read_mutex);
+    s_port_states.fill({});
     s_report_time.reset();
   }
 
@@ -963,7 +964,7 @@ void ProcessInputPayload(const u8* data, std::size_t size)
 
     for (int chan = 0; chan != SerialInterface::MAX_SI_CHANNELS; ++chan)
     {
-      const u8* const channel_data = &data[1 + (9 * chan)];
+      const u8* const channel_data = &data[REPORT_HEADER_SIZE + REPORT_PORT_SIZE * chan];
 
       const auto type = IdentifyControllerType(channel_data[0]);
 
@@ -1002,9 +1003,18 @@ std::optional<Report> LatestReport()
   std::lock_guard lk(s_read_mutex);
   if (!s_report_time)
     return std::nullopt;
-  return Report{s_report, std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - *s_report_time)
-                              .count()};
+  Report report;
+  report.data = s_report;
+  report.age_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - *s_report_time)
+          .count();
+  for (size_t i = 0; i < s_port_states.size(); ++i)
+  {
+    const GCPadStatus& origin = s_port_states[i].origin;
+    report.origins[i] = {origin.stickX,    origin.stickY,      origin.substickX,
+                         origin.substickY, origin.triggerLeft, origin.triggerRight};
+  }
+  return report;
 }
 
 bool DeviceConnected(int chan)

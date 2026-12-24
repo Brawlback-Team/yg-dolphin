@@ -6,12 +6,12 @@
 #include <array>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "InputCommon/GCAdapter.h"
 #include "InputCommon/GCPadStatus.h"
 
 namespace picojson
@@ -101,26 +101,9 @@ struct LocalChoice
 // own input mapping instead of a stuck neutral pad. `age_ms` is measured on this machine's steady
 // clock, so staleness never compares two processes' wall clocks.
 std::optional<LocalChoice> ChooseLocalPad(const Snapshot& snapshot, double age_ms);
-// Dolphin's own adapter reports (GCAdapter::LatestReport) as the app's snapshots, for a session
-// without the app. Each port's neutral position is its first report after a controller is plugged
-// in, as on a GameCube. Ports are seats in order, so ChooseLocalPad takes the first connected one.
-class AdapterReports
-{
-public:
-  // A report is one header byte, then each port's bytes: its state, two bytes of buttons, four
-  // stick axes and two triggers.
-  static constexpr size_t HEADER_SIZE = 1;
-  static constexpr size_t PORT_SIZE = 9;
-  static constexpr size_t PORTS = 4;
-  static constexpr size_t REPORT_SIZE = HEADER_SIZE + PORT_SIZE * PORTS;
-  // nullopt (and every port forgotten) for a report of another size.
-  std::optional<Snapshot> Read(std::span<const u8> report);
-  // The adapter is gone: the next report's controllers are newly plugged in.
-  void Forget() { m_origins = {}; }
-
-private:
-  std::array<std::optional<std::array<u8, 6>>, PORTS> m_origins;
-};
+// A report of Dolphin's own adapter (GCAdapter::LatestReport) as the app's snapshot, for a session
+// without the app. Ports are seats in order, so ChooseLocalPad takes the first connected one.
+Snapshot SnapshotFromAdapter(const GCAdapter::Report& report);
 constexpr int MAX_LOCAL = 2;
 // One seat uses the legacy chooser. Multiple seats use explicit assignments only; an empty
 // choice means connected neutral input, never fallback to another device or Dolphin's pad.

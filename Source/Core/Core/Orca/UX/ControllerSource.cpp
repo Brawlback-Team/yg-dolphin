@@ -580,7 +580,6 @@ struct Teardown
 
 // Dolphin's own adapter, for a session without the app. Guarded by s_stream_lock.
 std::function<std::optional<GCAdapter::Report>()> s_report_source;
-AdapterReports s_adapter_reports;
 
 // With s_stream_lock held and no stream.
 std::optional<Snapshot> AdapterSnapshot(double* age_ms)
@@ -588,12 +587,9 @@ std::optional<Snapshot> AdapterSnapshot(double* age_ms)
   const std::optional<GCAdapter::Report> report =
       s_report_source ? s_report_source() : GCAdapter::LatestReport();
   if (!report)
-  {
-    s_adapter_reports.Forget();
     return std::nullopt;
-  }
   *age_ms = report->age_ms;
-  return s_adapter_reports.Read(report->data);
+  return SnapshotFromAdapter(*report);
 }
 
 // Tells the player once when there is an adapter Dolphin can't open. CPU thread.
@@ -750,7 +746,6 @@ void SetAdapterReportSource(std::function<std::optional<GCAdapter::Report>()> so
 {
   std::lock_guard lk(s_stream_lock);
   s_report_source = std::move(source);
-  s_adapter_reports.Forget();
 }
 
 void SetLocalPadCount(int n)
