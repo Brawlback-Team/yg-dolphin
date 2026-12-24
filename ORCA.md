@@ -134,7 +134,7 @@ with the same value meet):
 
 | Variable | Meaning |
 |---|---|
-| `ORCA_TEST_DEV_GAME`, `ORCA_SITE` | An anonymous dev ticket from the site (default `https://yougame.co`) instead of the app. No ratings, no account. |
+| `ORCA_TEST_DEV_GAME`, `ORCA_SITE` | An anonymous dev ticket from an explicit site instead of the app. Without `ORCA_SITE`, app rooms use the ticket’s room origin and dev ticket requests are refused. No ratings, no account. |
 | `ORCA_TEST_KEYFRAME_DIR` | Keyframes go through this folder instead of YouGame's store. |
 | `ORCA_TEST_LEAVE_AT` | A joined friend leaves at this frame. |
 | `ORCA_TEST_COMMANDS` | `1`: take the embed protocol's stdin commands without embedding, plus test commands: `test-drop-room`, `test-direct off\|on\|in\|out\|rebuild`, `test-shot <name>`. |
@@ -156,6 +156,7 @@ with the same value meet):
 | `ORCA_TEST_RNG_SEED` | The seed every history's game starts from in a dev game's room ([Random numbers](#random-numbers)). |
 | `ORCA_TEST_HOLD`, `ORCA_TEST_SHADER_WAIT_MS`, `ORCA_TEST_FXC_FLAGS`, `ORCA_TEST_JITWARM_SLOW_US`, `ORCA_JITWARM_SEED`, `ORCA_SHADER_SEED`, `ORCA_JITWARM_LOG`, `ORCA_JITWARM_BUDGET_US` | Knobs for the sections that describe them. |
 | `ORCA_UX_PROBE` | Memory watches, dumps and writes for reverse-engineering game state. |
+| `ORCA_UX_PERF` | `0` hides the overlay's frame meter from the start (the app's `perf` command still sets it). |
 | `ORCA_UX_KIT_DEMO`, `ORCA_UX_SETEND_DEMO`, `ORCA_UX_OVERLAY_DEMO` | Draw overlay elements for design checks. |
 
 ### Orca.app and the disc
@@ -515,8 +516,10 @@ ninja tests && ./Binaries/Tests/tests --gtest_filter='Orca*'
 ```
 
 Live, network and disc tests skip without their switches (`ORCA_TEST_DISC` for a Rev 2 image,
-`ORCA_TEST_DISC_REV1` for Rev 1). `ORCA_LIVE_TEST=1` runs `OrcaLive.*`
-against real rooms on yougame.co.
+`ORCA_TEST_DISC_REV1` for Rev 1). Run `OrcaLive.*` against staging with
+`ORCA_LIVE_TEST=1 ORCA_SITE=https://staging.yougame.co ./Binaries/Tests/tests --gtest_filter='OrcaLive.*'`.
+All live cases skip unless both switches select staging. Use the same site for both seats, including
+any separately launched fake bridge.
 
 ### The harness
 
@@ -759,8 +762,8 @@ port. Since the input-replay protocol, a join rebuilds the host's game from the 
 controller history. Longer histories take longer to rebuild, so since 0.3.34 a match's history
 starts with the match: before a queue match, and before a friend joins a host that has played on its
 own for a while, the host goes back to its origin (a [fresh start](#fresh-starts)), and the join
-replays only the match's own frames. No peer supplies Dolphin device state, RAM images, NAND files,
-pointers, or arbitrary memory writes.
+replays only the match's own frames. Private Project+ rooms can additionally use a confirmed
+Dolphin state when joining two or more already seated machines. NAND files stay local.
 
 `Rollback/OnlineMatch.cpp`, `Orca/Session/Session.*`, `Orca/Session/Replay.h`,
 `Orca/Session/Keyframe.*`.
@@ -782,7 +785,7 @@ pointers, or arbitrary memory writes.
 3. **Offer.** A background thread compresses and encrypts a replay through boundary K. The
    canonical id is `replay-<frame>-<first eight hash digits>`. AES-GCM and the transport checksum
    detect corruption; the decoder independently validates every peer-supplied field.
-4. **Rebuild.** The friend restores only its own origin and re-executes frames [M, K) from it (M:
+4. **Replay path.** The friend restores its own origin and re-executes frames [M, K) from it (M:
    the origin's frame, which the replay names), unthrottled and unrendered. Another origin frame or
    RAM checksum refuses the join (`room_mismatch`). A launch joiner first runs its own boot to its
    origin, unseen and unthrottled, taking the host's offer meanwhile. At K it applies the recorded
@@ -1027,19 +1030,81 @@ invite from a With Anyone character select. Now the newest intent wins
 Local: only the host's own solo boundaries and process state change; nothing a session runs on two
 machines, so no compatibility change. Tests: `OrcaOnlineMenuLobby.*` (the three play-again tests).
 
+### Private Project+ late joins
+
+A friend can start from an already confirmed rollback frame K in a private doubles room.
+The app bridge must have a non-tournament ticket, an explicit private welcome and matching
+build support on every connection. Rooms must send a top-level boolean `stateFriends` on
+`welcome` and `lobby`, true only for an invite room with no matchmaking, pending fill or
+assigned teams. Rooms must broadcast a lobby update whenever that changes. A private
+queue alone also describes some matchmade doubles groups. Missing or false opt-in, or
+any participant team field, disables the probe and state sharing. Pairs, public queues,
+reconnect and watch use their existing paths. The session must have a temporary Wii root
+and a synthetic console identity.
+
+YouGame's room service is the trusted authority for membership and the sender of each vote.
+A friend in the room is trusted to supply an honest device image. The host announces a future
+regular checksum boundary K. Each seated machine reports gameplay SHA-256 (P+ gp-v29), the
+Session RAM checksum, its origin filesystem commitment and the mask of plugged controllers.
+Newcomers report that they are waiting. Every connection must answer, with one vote covering
+all of its local seats. At least two seated machines must agree. The ballot, job, transfer,
+offer and final load share an attempt tied to the roster. A changed roster cancels the attempt.
+
+The CPU pins the ordinary rollback slot. The video thread publishes its capture at that same
+stream position. The worker discards the candidate if video is late or COW history was evicted.
+The host never waits for a GPU drain to export. While the worker prepares K, play continues to
+the next confirmed checksum K+60. The replay always covers that later boundary. The host sends the
+replay immediately and can add a checkpoint to that same offer after PUT succeeds. A guest
+rebuilds while PUT, GET and verification run. A heartbeat does not block the upgrade. Only
+the same replay identity, ballot and roster can receive it. The guest logs the final decision
+after checking K+60.
+
+Replay costs about 250 frames/s plus a chase at 180 frames/s against the 60 Hz host. Skip
+state for at most 600 frames of history. Otherwise require a 500 ms advantage after allowing
+500 ms for restore and the tail. Use 3 MB/s until the body has advanced 1 MiB or one second,
+then use its measured rate. PUT also budgets for GET and the store's response. Ticket renewal
+and any new probe consume the same budget. In-flight bodies get 400 ms between callbacks with
+new bytes, a complete PUT gets up to three seconds for the final HTTP response and a complete
+GET gets one second for verification. A transport or HTTP failure leaves replay running,
+except for the existing one-time ticket renewal. The transfer and join deadlines still apply.
+
+The encrypted companion contains a single bounded zstd frame with fixed Wii memory and L1,
+a Dolphin version, game and disc identity, build and serializer details, device directory and
+separate CPU and video buffers (8 MiB each). The host removes IOSC, machine-specific identifiers,
+inactive devices and journal state. Filesystem changes since the origin invalidate the fast path.
+The guest checks the directory against its own boot and running devices, fills local fields from
+its own boot, and keeps its own disc, SD and NAND. It checks the loaded RAM at K, skips K's
+already-applied hook and plays the input tail. A mismatch before admission resumes the local
+rebuild from the saved switch point. A closed room returns the player to solo. The backup survives
+until verification at K+60. Recordings carry K's local checksum with an unverified prefix.
+
+Preflight and network-only allocation limits reduce the risk of accidental corruption. The
+emulator is a singleton. The final load runs in process and the vote covers neither arbitrary
+device internals nor guest instructions. A deliberately malicious friend could still send a
+dangerous emulator state. Keep this path restricted to authenticated friends and preserve the
+application sandbox.
+
 ### Keyframe store
 
 `HttpKeyframeStore` in `Orca/Session/Keyframe.cpp`. It holds the host's encrypted replays (the
 store and its route keep the keyframe name). Tests use `ORCA_TEST_KEYFRAME_DIR`: the store refuses
 dev tickets.
 
-- `https://yougame.co/api/orca/keyframes/<room>/<id>`, `id` = `replay-<frame>-<8 hex of XXH3-64>`
-  (frame 0 to 216,000, no leading zeros; `ValidReplayId`). Orca sends and accepts no other id.
-  Auth: `Authorization: Ticket <ticket>` with the room's ticket (accepted up to 6 h past expiry; on
-  401 `ticket` or 403 `signed_out` Orca mints a fresh one once).
-- **PUT** with `Content-Length`, `X-Orca-Frame`, `X-Orca-Hash`. A replay is at most 64 MiB
-  before compression, so at most `ZSTD_compressBound(64 MiB)` + 28 = 67,371,036 bytes; Orca's own
-  cap on a download is 128 MB. 409 `exists` counts as done. 6 PUTs a minute per account.
+- `https://yougame.co/api/orca/keyframes/<room>/<id>` takes `replay-<frame>-<hash8>` for inputs
+  and `state-<frame>-<hash8>` for the optional checkpoint. Both use decimal frames up to 216000
+  without leading zeros and the first eight lowercase hex digits of the encrypted body's XXH3-64.
+- Once two machines are seated, the private P+ host probes `state-0-00000000` with a
+  three-second GET on the state worker. Replay stays available while the answer is unknown.
+  The host retries inconclusive probes after 30 seconds, including after a renewal. It warms
+  a replacement ticket at age 210 seconds. A 404 `gone` result is reusable until the store URL
+  or ticket changes or a PUT fails authorization. Both checkpoint directions allow one renewal
+  within the original deadline. The host probes again before resending. A 404 `bad_id`, or a
+  confirmed 401 `ticket` or 403 `signed_out` after renewal, disables uploads for that store and
+  ticket. A 413 disables uploads to that origin for the rest of the room.
+- **PUT** with the room ticket, `Content-Length`, `X-Orca-Frame`, `X-Orca-Hash`. The store caps
+  input replays at 8 MiB. Checkpoints have a 48 MiB wire limit including the 28-byte IV and tag.
+  Checkpoint PUTs wait for HTTP 100 Continue before sending any body bytes.
+  409 `exists` counts as done.
 - **GET** streams with `Content-Length` (for join progress); Orca checks size and hash, then
   decrypts. 404 `gone` means expired.
 - **DELETE** by the joiner after rebuilding, best effort; by the host when replacing or leaving.
@@ -1305,7 +1370,8 @@ rollbacks had 0-1 underflows; at 40 ms 5-32, at 32 ms 174. Sound trails the pict
 - **SI relatch.** The game reads its pads from the SI input buffers, which the SI's last poll filled
   just before the frame hook, so every frame played the previous hook's pads: "delay 2" acted like 3.
   At the end of the frame hook, `SerialInterfaceManager::RelatchInputs` writes each channel's input
-  buffer from the pads just set, leaving the status register alone. It is deterministic: a pure
+  buffer from the pads just set and sets its RDST bit, without which the game keeps the pads it read
+  last (after a rollback the last poll's bit may already be used up). It is deterministic: a pure
   function of the session's pads, applied after the boundary's snapshot was saved or loaded, so every
   load relatches.
 - **V-sync move** (Project+'s "Move v-sync call for Brawl/PM" by hannesmann, Dan Salvato and
@@ -2600,11 +2666,12 @@ still stops the run as described below.
 with `ORCA_REPLAY_SOURCE=<local file path or ws(s) watch URL with ticket>`. YG Dolphin boots to its
 local canonical origin and plays the stream instead of joining or creating a room. A saved regular
 file (at most 1 MiB) plays at real speed. For watch playback the app also sets
-`ORCA_REPLAY_ROOMS_ORIGIN=https://<rooms host>[:port]` for its selected environment. Replay has no
-room-ticket reply from which to learn that origin. Watch URLs use `wss://`, have no userinfo, and
-match that host (case-insensitively) with either the default port or the origin's port. No origin
-means no watch connection. Test-knob builds may also use `ws://` for `localhost` or `127.0.0.1`
-with a matching explicit origin. Pending watch bytes and reset offsets share an 8 MiB limit.
+`ORCA_REPLAY_ROOMS_ORIGIN=https://<rooms host>` for the watch link. Each connection attempt
+requires a matching `wss://` URL on port 443, without userinfo, on a recognized production or
+staging rooms Worker. The ticket belongs to the link, so a staging app can open a production
+link regardless of `ORCA_SITE`. This check does not apply to saved files. Test-knob builds may
+also use `ws://` for `localhost` or `127.0.0.1` with a matching explicit loopback origin.
+Pending watch bytes and reset offsets share an 8 MiB limit.
 A watch URL follows live, 12 frames behind the newest final
 frame, catches up after joining late, and drains the tail when the stream ends. The
 `ORCA_TEST_REPLAY_*` knobs still work when no product source is set and test knobs are allowed;
@@ -2913,8 +2980,12 @@ How it works:
 
 - `ORCA_NETPLAY=1` with `ORCA_SESSION=0` and `-e <disc>`: Orca does not boot the disc. It opens a
   YouGame room (the same bridge or dev ticket a session uses), mode `np-<lowercase game id>`, with a
-  compatibility key `np1:<hex>` (a hash of the NetPlay version and the disc's sync identifier), so
-  only the same game and the same Orca NetPlay can meet.
+  compatibility key `np2:<hex>` built from Dolphin's full source revision and the disc's sync
+  identifier. Mac and Windows builds of the same source can meet. Both players need the update
+  because the start packet now includes the host's AccurateFmadds choice.
+- Plain NetPlay uses the session's accurate NaNs, ARM denormal and paired load/store safeguards,
+  deterministic GPU scheduling and GPU-only copies. Strict graphics sync is on. Dolphin still
+  negotiates hardware FMA across the players and synchronizes the host's clock and devices.
 - The room carries NetPlay's ENet datagrams: the direct link first, the relay when there is none
   (relay messages `np`, at most 12 KB each, paced). NetPlay itself only ever listens on 127.0.0.1;
   a loopback tunnel in Orca joins it to the room. The host's NetPlayServer gets one loopback socket
@@ -2926,6 +2997,7 @@ How it works:
 - The host boots once it starts the game; every player boots from NetPlay's start message.
 
 Environment: `ORCA_ROOM` (code; with `ORCA_JOIN=1` join it, else host it), `ORCA_NAME`,
+`ORCA_NETPLAY_PLAYERS=<n>` (listing capacity for host and join tickets, 2–4, defaults to 4),
 `ORCA_NETPLAY_AUTOSTART=<n>` (the host starts once n players are in), `ORCA_NETPLAY_BUFFER=<0..64|auto>`.
 
 Lines to the app (`orca netplay ...`, one per line, nothing else):
