@@ -532,6 +532,7 @@ The header documents every knob; the main ones:
 | `YG_THROTTLE=1` | Run in real time instead of unthrottled. |
 | `YG_GAMEPLAY_ONLY=1`/`0` | [Match-only snapshots](#match-only-snapshots-brawl-and-project) on or off, whatever the profile says. |
 | `YG_GAMEPLAY_REGIONS=<name or file>` | Another list of match memory than `brawl-gameplay`; turns match-only snapshots on. |
+| `YG_FILE_HOLD=0` | No hold at file loads with match-only snapshots. Part of the compatibility key. |
 | `YG_GPTRACE=<file>` | Writes each match frame's state hash, to compare two runs. |
 | `YG_SCENES=1`, `YG_RESULTS=1` | Log scene changes and each game's result. |
 | `YG_SHOT_EVERY`, `YG_SHOT_AT`, `YG_DUMP_FRAMES_FROM/_TO` | Screenshots and frame dumps. |
@@ -717,6 +718,11 @@ and the main thread's registers and clock. The list is adapted from
   (`Data/Sys/Orca/PPLUS321.patches`). Without them a match keeps whole-machine snapshots.
 - **Turning it on.** `GameplayOnly = 1` in a profile, or `YG_GAMEPLAY_ONLY=1`; `0` turns it off. The
   hash of the list is in the compatibility key, so players with and without it never meet.
+- **File loads.** The game's file thread works in memory these snapshots do not hold, so a rollback
+  across a half-done read would crash or desync. In a match the thread sleeps; when the game asks for a
+  file, the frame boundary holds the game while the thread does the whole read, and every load is done
+  at the same frame on every machine (`Rollback/FileLoadHold.*`). A read that never ends stops the
+  session after 600 video frames. `YG_FILE_HOLD=0` turns the hold off.
 
 ## Determinism across hosts
 

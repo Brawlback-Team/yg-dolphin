@@ -759,6 +759,8 @@ add_library(core
   Rollback/Cow.h
   Rollback/Diag.cpp
   Rollback/Diag.h
+  Rollback/FileLoadHold.cpp
+  Rollback/FileLoadHold.h
   Rollback/GameplayRegions.cpp
   Rollback/GameplayRegions.h
   Rollback/Granules.h

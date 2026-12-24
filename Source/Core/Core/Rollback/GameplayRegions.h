@@ -8,10 +8,12 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Common/CommonTypes.h"
 #include "Core/Orca/Profile.h"
+#include "Core/Rollback/FileLoadHold.h"
 
 namespace Core
 {
@@ -61,9 +63,21 @@ bool HasMatchStarted(Core::System& system);
 // True in match gameplay (started, frame >= 30) before game set.
 bool IsMatchLive(Core::System& system);
 
-// True when gameplay-only snapshots are safe: the match is live (IsMatchLive) and no file request
-// is queued or in progress.
+// True when gameplay-only snapshots are safe: the match is live (IsMatchLive), and no file request
+// is queued or in progress unless the file-load hold (FileLoadHold.h) finishes every request first.
 bool CanUseGameplayOnlySnapshots(Core::System& system);
+
+// True when every [address, word] pair reads as that word (a word that cannot be read does not).
+bool RequiredWordsMatch(const std::vector<std::pair<u32, u32>>& words,
+                        const FileLoadHold::Read32& read32);
+
+// True when this match can use gameplay-only snapshots: they are on, the region set loads, and
+// its "require_words" (the game patches it depends on) are in RAM. Game state only, so every peer
+// agrees. Vanilla Brawl fails it and keeps whole-machine snapshots.
+bool GameplaySetApplies(Core::System& system);
+
+// The region set file's "file_load_hold" block (FileLoadHold.h), if it has a valid one.
+std::optional<FileLoadHold::Layout> FileLoadHoldLayout();
 
 // Current Brawl/P+ in-match frame counter (GAME_FRAME + 4), or 0 if unavailable.
 u32 CurrentMeleeGameFrame(Core::System& system);
