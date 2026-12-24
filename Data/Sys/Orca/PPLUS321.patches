@@ -423,6 +423,18 @@ end
 806F268C 3AD60001 88057479    # lbz   r0, 0x7479(r5) (the port's R setting)
 806F2690 3A94005C 4BE83498    # b     0x80575B28
 
+# No photo from the pause menu. Z there starts one (IfPhoto, IfSnapSaveTask), and the game encodes it
+# on a thread of its own, whose stack and place in the OS's queues match-only snapshots do not hold:
+# a rollback across its start or end crashes the game (Rollback/GameplayRegions.h). In a session it
+# could not be saved either: the SD card is locked and there is no save file. IfPhoto::main asks
+# whether a photo has somewhere to go, a check that always says yes here. With no, the game itself
+# ignores Z (the menu still lists "Shoot"). brawl-gameplay.json requires the word: without it a match
+# keeps whole-machine snapshots.
+800F10DC 38600080 38600080    # li    r3, 0x80 (guard)
+800F10E0 38000000 38000001    # li    r0, 0 -> 1 (nowhere to save)
+800F10E4 2C000000 2C000000    # cmpwi r0, 0 (guard)
+800F10E8 901F0038 901F0038    # stw   r0, 0x38(r31) (guard)
+
 # A new menu song after a match (Rollback/CssReload.h). The character select that follows the results is an
 # image of the earlier one, so its song went on from where it was and its random numbers repeated.
 # CssReload writes 1 to the request word after a reload; the next muSelCharTask::processDefault

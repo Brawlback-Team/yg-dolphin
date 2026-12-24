@@ -195,11 +195,28 @@ TEST_F(GameplayRegions, TheShippedPatchWritesTheWordsTheSetRequires)
   }
 }
 
+// The pause menu's photo (Z) is encoded on a thread of its own. Its stack is in the game's "Thread"
+// heap and the OS's thread queues are not in the set, so a rollback to a frame before or during it
+// tears them apart: a crash in the OS's thread code. In a session a photo has nowhere to be saved,
+// so the shipped patch takes Z away, and without that patch the match keeps whole-machine snapshots.
+TEST_F(GameplayRegions, APhotoCannotStartWhereTheSetIsUsed)
+{
+  Write(0x80028B20, 0x4811E060);
+  Write(0x800171CC, 0x48011959);
+  WriteHeap(1, 0x80001000, "Physics", 0x81000000, 0x00010000);
+  // IfPhoto::main as Brawl and Project+ have it: li r0, 0 (a photo can be saved).
+  Write(0x800F10E0, 0x38000000);
+  EXPECT_FALSE(Rollback::ResolveGameplayRegions(m_system));
+  Write(0x800F10E0, 0x38000001);
+  EXPECT_TRUE(Rollback::ResolveGameplayRegions(m_system));
+}
+
 TEST_F(GameplayRegions, TheHomeMenuIsRewoundWithItsFileRequestAndHeap)
 {
   // The set's "require_words", and a heap table with only the Network heap.
   Write(0x80028B20, 0x4811E060);
   Write(0x800171CC, 0x48011959);
+  Write(0x800F10E0, 0x38000001);
   constexpr u32 network = 0x01000000;
   constexpr u32 network_size = 0x00143800;
   WriteHeap(1, 0x80001000, "Network", 0x80000000 | network, network_size);
@@ -228,6 +245,7 @@ TEST_F(GameplayRegions, TheHavokPointersAreRewoundWithThePhysicsHeap)
   // The set's "require_words", and a heap table with only the Physics heap.
   Write(0x80028B20, 0x4811E060);
   Write(0x800171CC, 0x48011959);
+  Write(0x800F10E0, 0x38000001);
   constexpr u32 physics = 0x01000000;
   constexpr u32 physics_size = 0x00010000;
   WriteHeap(1, 0x80001000, "Physics", 0x80000000 | physics, physics_size);

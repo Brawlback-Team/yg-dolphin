@@ -229,6 +229,11 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
                                       (p.address >= 0x806876D4 && p.address < 0x806876E0));
   };
   ASSERT_EQ(std::erase_if(*updated, menu_song), 33u);
+  // And the pause menu's photo turned off (4 words, 1 changed).
+  const auto photo = [](const Orca::UX::GamePatch& p) {
+    return p.original.has_value() && p.address >= 0x800F10DC && p.address < 0x800F10EC;
+  };
+  ASSERT_EQ(std::erase_if(*updated, photo), 4u);
   // PPLUS321 adds two groups at the end: pads read on the main thread (16 words) and Project+'s
   // light press made to work there (10 words).
   ASSERT_EQ(original->size() + 26, updated->size());
