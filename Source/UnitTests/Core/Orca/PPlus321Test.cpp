@@ -28,6 +28,18 @@ namespace
 const std::string SYS =
     (std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys/").string();
 
+void SetEnv(const char* name, const std::string& value)
+{
+#ifdef _WIN32
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty())
+    unsetenv(name);
+  else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
 class OrcaPPlus321 : public testing::Test
 {
 protected:
@@ -82,6 +94,8 @@ TEST_F(OrcaPPlus321, ReleasePinsAndForcedMachine)
   EXPECT_EQ(next->frame_hook, 0x80017504u);
   EXPECT_EQ(next->frame_hook_word, 0x90170100u);
   EXPECT_EQ(next->boot_nand_frame, 600u);
+  EXPECT_EQ(next->min_delay, 4u);
+  EXPECT_EQ(old->min_delay, 1u);
   Config::AddLayer(Orca::GenerateConfigLoader(*next));
   EXPECT_TRUE(Config::Get(Config::MAIN_WII_SD_CARD));
   EXPECT_FALSE(Config::Get(Config::MAIN_ALLOW_SD_WRITES));
@@ -106,6 +120,31 @@ TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)
     wrong.disc = "RSBP01";
     EXPECT_TRUE(Orca::UX::BrawlGame::Identify(&wrong).id.empty());
   }
+}
+
+TEST(OrcaHeldDelay, TheEnvironmentTakesOneToSixFrames)
+{
+  const std::string before = Orca::GetEnv("ORCA_DELAY");
+  for (const char* value : {"", "0", "7", "auto", "1 ", "12", "-1"})
+  {
+    SetEnv("ORCA_DELAY", value);
+    EXPECT_EQ(Orca::Online::DelayFromEnvironment(), std::nullopt) << value;
+  }
+  SetEnv("ORCA_DELAY", "1");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 1);
+  SetEnv("ORCA_DELAY", "6");
+  EXPECT_EQ(Orca::Online::DelayFromEnvironment(), 6);
+  SetEnv("ORCA_DELAY", before);
+}
+
+TEST_F(OrcaPPlus321, TheSdImageMayLieInAnotherFolder)
+{
+  const std::string before = Orca::GetEnv("ORCA_SD_IMAGE");
+  SetEnv("ORCA_SD_IMAGE", "");
+  EXPECT_EQ(Orca::LauncherSdImage(*next, "C:/P+/Launcher/Launcher.dol"), "C:/P+/Launcher/sd.raw");
+  SetEnv("ORCA_SD_IMAGE", "D:/P+/Wii/card.raw");
+  EXPECT_EQ(Orca::LauncherSdImage(*next, "C:/P+/Launcher/Launcher.dol"), "D:/P+/Wii/card.raw");
+  SetEnv("ORCA_SD_IMAGE", before);
 }
 
 TEST_F(OrcaPPlus321, CompatibilityKeysSeparateReleasesAndPreserve320)

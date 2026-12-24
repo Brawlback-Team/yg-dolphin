@@ -121,6 +121,8 @@ game) is seat 0, controller port 1; a friend's seat is its room slot.
 | `ORCA_ROOM` | Room code (6-12 of `a-z0-9`). Default: the app's invite, else a new code. |
 | `ORCA_JOIN` | `1`: join the friend's game in that room. |
 | `ORCA_NAME` | Name shown in the room. |
+| `ORCA_SD_IMAGE` | Full path of a launcher profile's SD card image, checked against the profile's hash. Default: next to the launcher. |
+| `ORCA_DELAY` | This player's input delay without the app, `1` to `6` frames. Default: picked from ping ([Input delay](#input-delay)). |
 | `ORCA_PROFILE` | A launcher profile (below), e.g. `PPLUS32`. |
 | `ORCA_DIRECT` | `0`: no direct links, the relay only. Default on. |
 | `ORCA_THREAD_QOS` | `0`: no raised thread priority; `1`: also for a scripted harness run. |
@@ -1219,6 +1221,9 @@ rooms, 2v2) picks it from ping (`Rollback/OnlineMatch.h` `HeldDelay`):
 - **At the start**, from the median of this player's recent round trips to the room server: an
   input goes up to the server and down to the opponent, about one of this player's round trips when
   both links are alike. No round trip measured: a fixed 3 (`DEFAULT_DELAY`).
+- **The game's minimum**: a profile's `MinDelay` (`Data/Sys/Orca`) is the lowest pick, also with no
+  round trip measured. Project+ 3.2.1 has 4, about a console's lag on a CRT; a round trip up to
+  about 190 ms between the players stays at 4.
 - **Once**, as soon as the session knows both players' medians (the opponent's comes in its session
   packets within the first frames; in 2v2 the slowest friend's): half of each, or half a shorter
   direct link's round trip (`LinkOneWayMs`). Only in the session's first 5 seconds
