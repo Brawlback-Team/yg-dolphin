@@ -104,27 +104,37 @@ TEST_F(OrcaPPlus321, ReleasePinsAndForcedMachine)
   EXPECT_FALSE(Config::Get(Config::MAIN_ALLOW_SD_WRITES));
 }
 
-TEST_F(OrcaPPlus321, MatchOnlySnapshotsComeFromTheProfileUnlessTheEnvironmentSays)
+TEST_F(OrcaPPlus321, RollbackModesComeFromTheProfileUnlessTheEnvironmentSays)
 {
-  constexpr const char* VARIABLE = "YG_GAMEPLAY_ONLY";
-  const std::string before = Orca::GetEnv(VARIABLE);
-  SetEnv(VARIABLE, "");
+  const auto modes = [] {
+    return std::tuple(Rollback::GameplayOnlyEnabled(), Rollback::GuestRenderSkip::Mode());
+  };
+  constexpr std::array VARIABLES{"YG_GAMEPLAY_ONLY", "YG_SKIP_GUEST_RENDER"};
+  std::array<std::string, 2> before;
+  for (std::size_t i = 0; i < VARIABLES.size(); ++i)
+  {
+    before[i] = Orca::GetEnv(VARIABLES[i]);
+    SetEnv(VARIABLES[i], "");
+  }
   Orca::SetActiveProfile(std::nullopt);
-  EXPECT_FALSE(Rollback::GameplayOnlyEnabled());
+  EXPECT_EQ(modes(), std::tuple(false, 0));
   Orca::SetActiveProfile(old);  // 3.2 says nothing about them
-  EXPECT_FALSE(Rollback::GameplayOnlyEnabled());
+  EXPECT_EQ(modes(), std::tuple(false, 0));
   Orca::SetActiveProfile(next);
-  EXPECT_TRUE(Rollback::GameplayOnlyEnabled());
+  EXPECT_EQ(modes(), std::tuple(true, 1));
   const std::string key = Rollback::GameplayKeyPart();
   EXPECT_TRUE(key.starts_with("|gameplay=")) << key;
   EXPECT_FALSE(key.starts_with("|gameplay=-")) << key;
-  SetEnv(VARIABLE, "0");
-  EXPECT_FALSE(Rollback::GameplayOnlyEnabled());
+  for (const char* variable : VARIABLES)
+    SetEnv(variable, "0");
+  EXPECT_EQ(modes(), std::tuple(false, 0));
   EXPECT_EQ(Rollback::GameplayKeyPart(), "");
   Orca::SetActiveProfile(old);
-  SetEnv(VARIABLE, "1");
-  EXPECT_TRUE(Rollback::GameplayOnlyEnabled());
-  SetEnv(VARIABLE, before);
+  for (const char* variable : VARIABLES)
+    SetEnv(variable, "1");
+  EXPECT_EQ(modes(), std::tuple(true, 1));
+  for (std::size_t i = 0; i < VARIABLES.size(); ++i)
+    SetEnv(VARIABLES[i], before[i]);
   Orca::SetActiveProfile(std::nullopt);
 }
 

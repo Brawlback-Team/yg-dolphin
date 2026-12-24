@@ -1193,6 +1193,7 @@ Step Session::Fail(std::string error)
   if (m_resim_until >= 0)
   {
     m_resim_until = -1;
+    m_game.SetResimIntermediate(false);
     m_game.SetResimulating(false);
   }
   return {StepKind::Ended, m_frame};
@@ -1238,6 +1239,7 @@ Step Session::RollbackNow()
   const Pads pads = PadsFor(from);
   m_used[from] = pads;
   m_game.SetPads(from, pads);
+  m_game.SetResimIntermediate(from < m_resim_until);
   return {StepKind::Rollback, from};
 }
 
@@ -1286,11 +1288,13 @@ Step Session::OnBoundary(int completed_frame, const Pad& local_pad, const Pads* 
       const Pads pads = PadsFor(next);
       m_used[next] = pads;
       m_game.SetPads(next, pads);
+      m_game.SetResimIntermediate(next < m_resim_until);
       return {StepKind::Run, next};
     }
     // Caught up with the newest frame already run: back to normal flow. This boundary's local input
     // was sampled and sent before the rollback started.
     m_resim_until = -1;
+    m_game.SetResimIntermediate(false);
     m_game.SetResimulating(false);
     // After an early rollback it wasn't: the frame is due only now.
     if (m_unsampled)

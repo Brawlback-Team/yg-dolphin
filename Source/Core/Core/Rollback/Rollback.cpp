@@ -77,6 +77,7 @@ std::atomic<bool> s_in_snapshot{false};
 std::atomic<bool> s_resimulating{false};
 // The last snapshot load was gameplay-only (CPU thread).
 bool s_loaded_gameplay_only = false;
+std::atomic<bool> s_resim_intermediate{false};
 // Whether the frame now running is rendered, for the overlay's frame meter. CPU thread only.
 bool s_frame_shown = true;
 // The copy-on-write snapshot the last Save took (0: none, or forgotten) and the emulated ticks
@@ -320,6 +321,16 @@ bool LoadedGameplayOnly()
 bool HoldsSound()
 {
   return s_loaded_gameplay_only && IsResimulating();
+}
+
+bool IsResimIntermediate()
+{
+  return s_resim_intermediate.load(std::memory_order_relaxed);
+}
+
+void SetResimIntermediate(bool intermediate)
+{
+  s_resim_intermediate.store(intermediate, std::memory_order_relaxed);
 }
 
 void SetResimulating(bool resimulating)
@@ -1073,6 +1084,9 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
 {
   HostFloatScope host_float(guard.GetSystem().GetPPCState());
   s_clean_cow_id = 0;
+  // Restore any g_gfSceneRoot draw/copy bits suppressed for the previous re-run pass before any
+  // snapshot save or load sees them.
+  GuestRenderSkip::Restore(guard.GetSystem());
   // A launcher profile's hook is installed before its loader puts the game in RAM; until then,
   // whatever runs at that address is not the game's frame loop.
   if (const Orca::Profile* profile = Orca::ActiveProfile();
@@ -1225,6 +1239,15 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
 
   // Skip host rendering for re-run frames. The emulated GPU still runs, so RAM and timing match.
   VideoCommon_SetSkipRender(IsResimulating() || Orca::TestSkipRender());
+  // Only while the desync check compares match state instead of all RAM: skipped EFB copies leave
+  // texture bytes in RAM that differ from a peer that did not re-run, which a RAM checksum would
+  // report as a desync.
+  if (const int skip_mode = GuestRenderSkip::Mode(); skip_mode > 0 &&
+      GuestRenderSkip::Wanted(skip_mode, IsResimulating(), IsResimIntermediate(),
+                              UsesGameplayChecksum(guard.GetSystem()), Cow::HasTrackedRegions()))
+  {
+    GuestRenderSkip::Suppress(guard.GetSystem());
+  }
   s_frame_shown = !IsResimulating();
   // The app's activity lines read this machine's controllers before a frame that runs for the
   // first time in real time. Host-only: nothing it does reaches emulation.

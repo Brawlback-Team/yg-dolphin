@@ -46,6 +46,9 @@ void SetResimulating(bool resimulating);
 // True while frames are re-run after a gameplay-only load. That load leaves the sound hardware where
 // it is, so its sound so far has been played once and it must not move on with the re-run.
 bool HoldsSound();
+// True when another re-run pass follows this re-run (so this frame's picture is never shown).
+bool IsResimIntermediate();
+void SetResimIntermediate(bool intermediate);
 // The last snapshot loaded was gameplay-only: the game's sound system was left as it was.
 bool LoadedGameplayOnly();
 

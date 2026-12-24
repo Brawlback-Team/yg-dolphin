@@ -109,6 +109,8 @@ RingPort::~RingPort()
   m_ring.Reset(m_system);
   DevicePause::End(m_system);
   Rollback::SetResimulating(false);
+  Rollback::SetResimIntermediate(false);
+  GuestRenderSkip::Forget();
   FileLoadHold::DropHold();
   GuestSounds::Forget();
   if (m_sounds.Reused() || m_sounds.Stopped())
@@ -237,6 +239,11 @@ bool RingPort::LoadImage(MachineImage image, int frame)
   m_saved_since_run = -1;
   m_sounds.Clear();
   return m_ring.LoadMachineImage(m_system, std::move(image), frame);
+}
+
+void RingPort::SetResimIntermediate(bool intermediate)
+{
+  Rollback::SetResimIntermediate(intermediate);
 }
 
 void RingPort::SetResimulating(bool resimulating)
