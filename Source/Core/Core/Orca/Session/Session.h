@@ -6,10 +6,12 @@
 #include <algorithm>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <climits>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,6 +21,7 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "Core/Orca/Session/PadSampler.h"
 
 // Orca's rollback session: the input exchange and the decision of which frame the emulator runs
 // next. It knows nothing about Dolphin; the emulator implements Game and the network side
@@ -197,6 +200,21 @@ struct Packet
   int values_ack = -1;
 };
 
+// What a player's next input will probably be, sent the moment its pad changes instead of at the
+// next frame. It only improves the guess for frames whose real input isn't in yet; the real input
+// always follows and always wins, so a lost, late or wrong one can't change what the players agree
+// on.
+struct Suggestion
+{
+  // The sender's seat as the link knows it, never a value from the message.
+  int seat = -1;
+  // The frame its next sampled input applies to.
+  int frame = 0;
+  // Counts up, so an older one arriving late is dropped.
+  u32 number = 0;
+  Pad pad{};
+};
+
 class Transport
 {
 public:
@@ -210,6 +228,10 @@ public:
   }
   // Packets received since the last call, in arrival order.
   virtual std::vector<Packet> Receive() = 0;
+  // Suggestions are best effort: sent once, only over a link straight to the player. SendSuggestion
+  // is called from the pad sampler's thread. TakeSuggestions returns what the last Receive brought.
+  virtual void SendSuggestion(const Suggestion&) {}
+  virtual std::vector<Suggestion> TakeSuggestions() { return {}; }
   virtual bool Connected() const = 0;
   // While downloading or rebuilding, no Session consumes game packets or advances the ack.
   void ReplayHeartbeat(int seat, int frame, bool per_peer_inputs);
@@ -350,6 +372,14 @@ struct Stats
   // Players whose inputs kept coming late against their own frame (Session::LateSeat), counted
   // each time one was found so.
   int late_seats = 0;
+  // Suggestions sent and received, and the frames first run on one that differed from repeating the
+  // last input: how many it got right where repeating was wrong, and the reverse.
+  int suggestions_sent = 0;
+  int suggestions_received = 0;
+  int suggestions_helped = 0;
+  int suggestions_hurt = 0;
+  // Frames first run on a wrong guess, per player guessed (with or without suggestions).
+  int wrong_guesses = 0;
 };
 
 class Session
@@ -472,6 +502,13 @@ public:
   // host's values for this player's own port): the next step ends, ErrorFromPeer.
   void EndForPeer(std::string error) { FailPeer(std::move(error)); }
   const Stats& GetStats() const { return m_stats; }
+
+  // Sends a Suggestion whenever `read` gives a changed pad, read about every millisecond on a
+  // thread of its own, until the session ends. `read` returns what the next frame's read would give
+  // now, or nullopt when it can't tell. Call once.
+  void StartSuggesting(std::function<std::optional<Pad>()> read);
+  // The frame this player's next sampled input applies to (what a suggestion names). Any thread.
+  int NextInputFrame() const { return m_next_input.load(std::memory_order_relaxed); }
   int CurrentFrame() const { return m_frame; }
   bool Resimulating() const { return m_resim_until >= 0; }
   // Rollback in a frame's spare time. PollEarly reads the packets that are in and says whether a
@@ -598,6 +635,26 @@ private:
   std::array<int, MAX_SEATS> m_received{-1, -1, -1, -1};
   // The remote pads each frame actually ran with.
   std::map<int, Pads> m_used;
+
+  // Takes the suggestions that came with the last packets.
+  void ReceiveSuggestions();
+  void ForgetSuggestions(int seat);
+  // `seat`'s pad at `frame` while its real input isn't in: the newest one known before it, or a
+  // newer suggestion.
+  Pad Guess(int seat, int frame, bool suggestions) const;
+  // PadsFor, recorded as what `frame` runs with.
+  Pads UsePads(int frame);
+  // Suggested pads by frame, at most MAX_SUGGESTIONS a seat, and the newest number seen.
+  std::array<std::map<int, Pad>, MAX_SEATS> m_suggested;
+  std::array<u32, MAX_SEATS> m_suggestion_number{};
+  // Per frame first run on a guess: the pad it ran with, and the one repeating the last input would
+  // have given (Stats).
+  struct Guessed
+  {
+    Pad shown;
+    Pad repeated;
+  };
+  std::array<std::map<int, Guessed>, MAX_SEATS> m_guesses;
   // Highest of our own frames each seat has acknowledged.
   std::array<int, MAX_SEATS> m_acked{-1, -1, -1, -1};
   // Next live input to send while a new machine is draining its backlog.
@@ -746,5 +803,11 @@ private:
   Stats m_stats;
   std::string m_error;
   bool m_error_from_peer = false;
+
+  // StartSuggesting. Last, so the thread stops before anything it uses goes away.
+  std::atomic<int> m_next_input{0};
+  std::atomic<bool> m_may_suggest{false};
+  std::atomic<int> m_suggestions_sent{0};
+  PadSampler m_sampler;
 };
 }  // namespace Orca::Net

@@ -67,6 +67,7 @@
 #include "Core/Orca/UX/SetEnd.h"
 #include "Core/Orca/UX/UX.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/Rollback/EarlyInput.h"
 #include "Core/Rollback/Harness.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/ReplayStream.h"
@@ -2891,6 +2892,7 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
       transport->Receive();
       match.session = std::make_unique<Orca::Net::Session>(config, *match.port,
                                                           *transport);
+      EarlyInput::Start(*match.session);
       match.stall_budget.Clear();
       ClearSlowPace(match);
       SeedRoundTrips(match);
@@ -3836,6 +3838,7 @@ void FinishReplay(Match& match)
   Orca::Online::SetSessionActive(true);
   match.session =
       std::make_unique<Orca::Net::Session>(config, *match.port, *Orca::Online::Transport());
+  EarlyInput::Start(*match.session);
   match.stall_budget.Clear();
   ClearSlowPace(match);
   match.session->SetValuesHeld(match.names_version);
@@ -6437,7 +6440,8 @@ void LogStats(const char* when)
       "{:.2f}, input delay {}{} "
       "(+{} -{} reverted {}), {} counted stalls a frame more would have spared, {} checksums "
       "matched, confirmed frame {}, round trip {} ms (median {} ms here, {} ms there), link {}, "
-      "{} snapshots (every {}, {:.2f} ms each), {} found late{}{}",
+      "{} snapshots (every {}, {:.2f} ms each), {} found late, early input {} sent {} received "
+      "{} frames helped {} hurt, {} frames run on a wrong guess{}{}",
       when, match.session->CurrentFrame(), stats.rollbacks, stats.resimulated_frames,
       stats.deepest_rollback, stats.stalls, stats.counted_stalls, stats.waits, stats.hitches,
       stats.load_hitches, stats.peer_hitches, stats.frame_advantage, stats.delay,
@@ -6445,8 +6449,9 @@ void LogStats(const char* when)
       stats.delay_reverts, stats.spared_stalls, stats.checksums_matched, stats.confirmed_frame,
       Orca::Online::RoundTripMs(), stats.rtt_median, stats.peer_rtt_median,
       Orca::Online::Direct().line, stats.saves, stats.snapshot_every,
-      match.port ? match.port->SaveMs() : 0.0, stats.late_seats,
-      match.session->Error().empty() ? "" : "; ", match.session->Error());
+      match.port ? match.port->SaveMs() : 0.0, stats.late_seats, stats.suggestions_sent,
+      stats.suggestions_received, stats.suggestions_helped, stats.suggestions_hurt,
+      stats.wrong_guesses, match.session->Error().empty() ? "" : "; ", match.session->Error());
 }
 
 void ReportJoinFailure(std::string_view code, std::string_view sentence)
