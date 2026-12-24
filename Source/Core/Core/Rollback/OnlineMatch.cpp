@@ -1312,10 +1312,7 @@ void StartKeyframe(Core::System& system, Match& match, int frame,
   Orca::Net::ReplayArchive replay = match.replay;
   replay.boundary = *boundary;
   replay.frames.resize(static_cast<size_t>(frame - replay.first_frame));
-  auto& memory = system.GetMemory();
-  replay.target_hash = final_hash ? *final_hash :
-      RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                  {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
+  replay.target_hash = final_hash ? *final_hash : JoinChecksum(system);
   auto candidate = job->capture ? job->capture->work : nullptr;
   auto room = candidate ? Orca::Online::CheckpointRoom() : nullptr;
   if (!room || !candidate || frame != candidate->frame + 60 ||
@@ -4045,9 +4042,7 @@ ReplayStep AdvanceReplay(Core::System& system, Match& match, const FrameHook& on
     ShowJoinPercent(match, match.progress.Percent());
     return ReplayStep::Running;
   }
-  auto& memory = system.GetMemory();
-  const u64 hash = RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                              {memory.GetEXRAM(), memory.GetEXRAM() ? memory.GetExRamSize() : 0});
+  const u64 hash = JoinChecksum(system);
   auto& pending = *match.replaying;
   const auto& state = pending.info.checkpoint;
   const auto room = pending.from_state ? Orca::Online::CheckpointRoom() : nullptr;

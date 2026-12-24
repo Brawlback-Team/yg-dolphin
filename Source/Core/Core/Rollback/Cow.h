@@ -30,21 +30,12 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "Core/Rollback/GameplayRegions.h"
 
 namespace Core
 {
 class System;
 }
-
-namespace Rollback
-{
-// Guest physical addresses, end not included.
-struct PhysRange
-{
-  u32 phys_start = 0;
-  u32 phys_end = 0;
-};
-}  // namespace Rollback
 
 namespace Rollback::Cow
 {

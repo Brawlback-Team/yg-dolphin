@@ -43,12 +43,15 @@ public:
   RingPort& operator=(const RingPort&) = delete;
 
   bool Save(int frame) override;
+  void SetSaveIsFinal(bool final) override { m_save_is_final = final; }
+  bool WantsFinalSave() const override { return m_ring.WouldSwitch(m_system); }
   void RequestPortableSave(int frame) { m_portable_frame = frame; }
   u64 BeginExport(int frame, MachineImage* image) const { return m_ring.BeginExport(frame, image); }
   bool Load(int frame) override;
   void SetPads(int frame, const Orca::Net::Pads& pads) override;
   void SetResimulating(bool resimulating) override;
   std::optional<u64> SnapshotChecksum(int frame) override;
+  bool SnapshotDropped(int frame) const override;
   std::vector<u16> BlockMap(int frame) const override;
   std::string HostCpu() const override;
   void ResetPacing() override;
@@ -86,12 +89,16 @@ private:
   double m_save_ms = 0;
   std::array<GCPadStatus, Orca::Net::MAX_SEATS> m_pads;
   bool m_unthrottled;
+  // SetSaveIsFinal: the ring may switch snapshot kinds only at a final save.
+  bool m_save_is_final = false;
   bool m_resimulating = false;
   bool m_catching_up = false;
   // The frame saved since the emulator last ran, since a stalled boundary asks to save it again.
   int m_saved_since_run = -1;
-  // The throttle reference from before a rollback load, restored when the re-run ends.
+  // The throttle reference and emulated tick counter from before a rollback load, restored when
+  // the re-run ends (advancing ref.first by any non-rewound re-run ticks in gameplay-only mode).
   std::optional<std::pair<s64, TimePoint>> m_reference_before_load;
+  s64 m_ticks_before_load = 0;
   // StretchPacing: moved onto the throttle reference as each of the next m_stretch_frames frames
   // starts its first run.
   std::chrono::microseconds m_stretch_per_frame{};
