@@ -920,6 +920,21 @@ bool JitArm64::HandleFunctionHooking(u32 address)
 
   HLEFunction(result.hook_index);
 
+  // The rollback frame boundary may send the CPU elsewhere (HLE::g_leave_block_after_hook); its
+  // cycles so far are settled and the registers flushed by HLEFunction.
+  if (HLE::NeedsExactTime(result.hook_index))
+  {
+    auto WA = gpr.GetScopedReg();
+    ARM64Reg XA = EncodeRegTo64(WA);
+    MOVP2R(XA, &HLE::g_leave_block_after_hook);
+    LDRB(IndexType::Unsigned, WA, XA, 0);
+    FixupBranch stay = CBZ(WA);
+    STRB(IndexType::Unsigned, ARM64Reg::WZR, XA, 0);
+    LDR(IndexType::Unsigned, DISPATCHER_PC, PPC_REG, PPCSTATE_OFF(npc));
+    WriteExit(DISPATCHER_PC);
+    SetJumpTarget(stay);
+  }
+
   if (result.type != HLE::HookType::Replace)
     return false;
 

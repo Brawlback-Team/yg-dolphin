@@ -1463,6 +1463,19 @@ bool Jit64::HandleFunctionHooking(u32 address)
 
   HLEFunction(result.hook_index);
 
+  // The rollback frame boundary may send the CPU elsewhere (HLE::g_leave_block_after_hook); its
+  // cycles so far are settled and the registers flushed by HLEFunction.
+  if (HLE::NeedsExactTime(result.hook_index))
+  {
+    MOV(64, R(RSCRATCH), ImmPtr(&HLE::g_leave_block_after_hook));
+    CMP(8, MatR(RSCRATCH), Imm8(0));
+    FixupBranch stay = J_CC(CC_E, Jump::Near);
+    MOV(8, MatR(RSCRATCH), Imm8(0));
+    MOV(32, R(RSCRATCH), PPCSTATE(npc));
+    WriteExitDestInRSCRATCH();
+    SetJumpTarget(stay);
+  }
+
   if (result.type != HLE::HookType::Replace)
     return false;
 
