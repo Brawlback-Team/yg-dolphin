@@ -120,6 +120,8 @@ constexpr auto NP_DIRECT_SILENCE = std::chrono::milliseconds(1000);
 // The first byte of a netplay datagram on a direct link. Rollback's direct packets start with a
 // digit or '{' (EncodeDirectPacket), so the two never mix up.
 constexpr char NETPLAY_DIRECT_TAG = 'N';
+constexpr char SUGGESTION_TAG = 'S';
+constexpr size_t SUGGESTION_BYTES = 1 + 4 + 4 + std::tuple_size_v<Pad>;
 // The room's ticket: the page mints it, and a busy site took 12-60 s. A request that gets no reply
 // is sent once more.
 constexpr auto TICKET_TIMEOUT = std::chrono::seconds(30);
@@ -1322,6 +1324,37 @@ std::string FinishMessage(const std::string& match, const std::string& winner)
                          JsonString(winner));
 }
 
+std::string EncodeSuggestion(const Suggestion& suggestion)
+{
+  std::string out(1, SUGGESTION_TAG);
+  for (const u32 value : {static_cast<u32>(suggestion.frame), suggestion.number})
+  {
+    for (int shift = 0; shift < 32; shift += 8)
+      out.push_back(static_cast<char>(value >> shift));
+  }
+  out.append(suggestion.pad.begin(), suggestion.pad.end());
+  return out;
+}
+
+bool DecodeSuggestion(std::string_view payload, Suggestion* suggestion)
+{
+  if (payload.size() != SUGGESTION_BYTES || payload[0] != SUGGESTION_TAG)
+    return false;
+  const auto u32_at = [&](size_t at) {
+    u32 value = 0;
+    for (int i = 0; i < 4; ++i)
+      value |= static_cast<u32>(static_cast<u8>(payload[at + i])) << (8 * i);
+    return value;
+  };
+  const u32 frame = u32_at(1);
+  if (frame > static_cast<u32>(MAX_FRAME))
+    return false;
+  suggestion->frame = static_cast<int>(frame);
+  suggestion->number = u32_at(5);
+  std::copy(payload.begin() + 9, payload.end(), suggestion->pad.begin());
+  return true;
+}
+
 bool DecodeDirectPacket(const std::string& payload, int slot, Packet* packet)
 {
   Packet decoded;
@@ -1348,6 +1381,8 @@ struct YouGameRoom::Impl
   int seat = -1;
   std::vector<int> my_co_seats;
   std::array<int, MAX_SEATS> local_indices{-1, -1, -1, -1};
+  // Suggestions the last Receive brought. Emulator thread only.
+  std::vector<Suggestion> suggestions;
   std::array<std::vector<int>, MAX_SEATS> seat_groups;
   int machine_count = 0;  // Connections with a lead seat, updated with seat_groups under mutex.
   std::shared_ptr<std::atomic<bool>> multi_peer_watch;
@@ -8683,6 +8718,12 @@ std::vector<Packet> YouGameRoom::Receive()
   if (m_impl->direct)
   for (DirectLink::Received& received : m_impl->direct->Receive())
   {
+    if (Suggestion suggestion; DecodeSuggestion(received.payload, &suggestion))
+    {
+      suggestion.seat = received.slot;
+      m_impl->suggestions.push_back(suggestion);
+      continue;
+    }
     Packet packet;
     if (!m_impl->ReceiveDirect(received.payload, received.slot, received.from, &packet))
       continue;
@@ -8725,6 +8766,17 @@ std::vector<Packet> YouGameRoom::Receive()
     });
   }
   return packets;
+}
+
+void YouGameRoom::SendSuggestion(const Suggestion& suggestion)
+{
+  if (m_impl->direct)
+    m_impl->direct->Send(EncodeSuggestion(suggestion));
+}
+
+std::vector<Suggestion> YouGameRoom::TakeSuggestions()
+{
+  return std::exchange(m_impl->suggestions, {});
 }
 
 DirectSummary YouGameRoom::Direct() const

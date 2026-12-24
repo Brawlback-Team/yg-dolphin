@@ -102,6 +102,10 @@ constexpr int MAX_HISTORY_RUNS = 32;
 constexpr int MULTI_PEER_HISTORY_FRAMES = 128;
 constexpr int HISTORY_AHEAD = 4096;
 constexpr int HISTORY_RESEND_PACKETS = 120;
+// Suggested pads kept per seat, and the least time between two sent: at most 167 a second, so with
+// the input packets they stay under the 300 a second a direct link accepts (DirectOptions).
+constexpr std::size_t MAX_SUGGESTIONS = 16;
+constexpr auto SUGGESTION_GAP = std::chrono::milliseconds(6);
 }  // namespace
 
 double Game::NowMs() const
@@ -666,6 +670,7 @@ void Session::AdmitSeat(int seat, int live_from, int history_from)
   m_catchup_next[seat] = 0;
   m_received[seat] = -1;
   m_remote[seat].clear();
+  ForgetSuggestions(seat);
   m_remote_frame[seat] = 0;
   m_history_sent[seat] = m_history_acked[seat] = std::max(history_from, m_log_base) - 1;
   m_history_stuck[seat] = 0;
@@ -1022,6 +1027,7 @@ void Session::ApplyRoster(const std::array<SeatPlan, MAX_SEATS>& roster)
         m_catchup_next[s] = 0;
         m_received[s] = -1;
         m_remote[s].clear();
+        ForgetSuggestions(s);
         m_remote_frame[s] = 0;
       }
       m_peer_sequence[s] = 0;
@@ -1235,8 +1241,7 @@ Step Session::RollbackNow()
   m_guessed_frames += m_frame - dirty;
   m_resim_until = m_frame - 1;
   m_game.SetResimulating(true);
-  const Pads pads = PadsFor(from);
-  m_used[from] = pads;
+  const Pads pads = UsePads(from);
   m_game.SetPads(from, pads);
   return {StepKind::Rollback, from};
 }
@@ -1263,6 +1268,8 @@ Step Session::OnBoundary(int completed_frame, const Pad& local_pad, const Pads* 
     return Fail("Connection lost");
   }
 
+  m_may_suggest.store(!CatchingUp() && Plugged(m_config.local_seat, m_frame + m_delay),
+                      std::memory_order_relaxed);
   // A re-run frame just completed.
   const bool after_rerun = m_resim_until >= 0;
   if (after_rerun)
@@ -1283,8 +1290,7 @@ Step Session::OnBoundary(int completed_frame, const Pad& local_pad, const Pads* 
       }
       if (NeedsSnapshot(next) && !SaveOnce(next))
         return Fail(fmt::format("Saving frame {} failed", next));
-      const Pads pads = PadsFor(next);
-      m_used[next] = pads;
+      const Pads pads = UsePads(next);
       m_game.SetPads(next, pads);
       return {StepKind::Run, next};
     }
@@ -1407,8 +1413,7 @@ Step Session::OnBoundary(int completed_frame, const Pad& local_pad, const Pads* 
         !inputs.contains(run))
       return Fail(fmt::format("No local input for frame {}", run));
   }
-  const Pads pads = PadsFor(run);
-  m_used[run] = pads;
+  const Pads pads = UsePads(run);
   m_game.SetPads(run, pads);
   ++m_frame;
   if (m_frame - m_window_start >= m_config.frame_rate)
@@ -1456,6 +1461,8 @@ Step Session::OnBoundary(int completed_frame, const Pad& local_pad, const Pads* 
   for (const int seat : m_config.co_seats)
     std::erase_if(m_co_local[seat], [keep_local](const auto& e) { return e.first < keep_local; });
   std::erase_if(m_used, [oldest](const auto& e) { return e.first < oldest; });
+  for (auto& frames : m_guesses)
+    frames.erase(frames.begin(), frames.lower_bound(oldest));
   m_saved.erase(m_saved.begin(), m_saved.lower_bound(oldest));
   for (int s = 0; s < m_config.seats; ++s)
   {
@@ -1531,6 +1538,8 @@ void Session::SampleLocal(const Pad& local_pad, const Pads* co_pads)
         m_delay_marks.pop_front();
     }
   }
+  const int newest = m_local.empty() ? target : std::max(target, m_local.rbegin()->first);
+  m_next_input.store(newest + 1, std::memory_order_relaxed);
 }
 
 int Session::DelayOfInput(int frame) const
@@ -1948,6 +1957,111 @@ void Session::TrackAdvantage()
   m_balance_samples = 0;
 }
 
+void Session::ForgetSuggestions(int seat)
+{
+  // The next player there counts from the start again.
+  m_suggested[seat].clear();
+  m_suggestion_number[seat] = 0;
+  m_guesses[seat].clear();
+}
+
+Pad Session::Guess(int seat, int frame, bool suggestions) const
+{
+  // Prediction: the last input known before this frame.
+  const auto& inputs = m_remote[seat];
+  const auto after = inputs.upper_bound(frame);
+  const bool known = after != inputs.begin();
+  if (suggestions)
+  {
+    const auto& suggested = m_suggested[seat];
+    if (const auto next = suggested.upper_bound(frame);
+        next != suggested.begin() && (!known || std::prev(next)->first > std::prev(after)->first))
+    {
+      return std::prev(next)->second;
+    }
+  }
+  return known ? std::prev(after)->second : Pad{};
+}
+
+Pads Session::UsePads(int frame)
+{
+  const Pads pads = PadsFor(frame);
+  // The frame's first run is the one a player sees.
+  const bool first_run = !m_used.contains(frame);
+  for (int s = 0; first_run && s < m_config.seats; ++s)
+  {
+    if (!IsLocal(s) && Plugged(s, frame) && frame >= LogEnd() && !m_remote[s].contains(frame))
+      m_guesses[s].emplace(frame, Guessed{Guess(s, frame, true), Guess(s, frame, false)});
+  }
+  m_used[frame] = pads;
+  return pads;
+}
+
+void Session::ReceiveSuggestions()
+{
+  m_stats.suggestions_sent = m_suggestions_sent.load(std::memory_order_relaxed);
+  for (const Suggestion& suggestion : m_transport.TakeSuggestions())
+  {
+    const int s = suggestion.seat;
+    // InPlay also refuses this player's own seats and any number the match has no seat for.
+    if (!InPlay(s) || suggestion.number <= m_suggestion_number[s])
+      continue;
+    // Only frames an honest player could be sampling, and never an unplug: the plan decides that.
+    if (suggestion.frame <= m_received[s] ||
+        suggestion.frame > m_frame + m_config.max_rollback + m_config.max_delay ||
+        IsUnplugged(suggestion.pad))
+    {
+      continue;
+    }
+    m_suggestion_number[s] = suggestion.number;
+    ++m_stats.suggestions_received;
+    auto& suggested = m_suggested[s];
+    // A newer one replaces what was said for its frame and after.
+    suggested.erase(suggested.lower_bound(suggestion.frame), suggested.end());
+    suggested.emplace(suggestion.frame, suggestion.pad);
+    if (suggested.size() > MAX_SUGGESTIONS)
+      suggested.erase(suggested.begin());
+  }
+}
+
+void Session::StartSuggesting(std::function<std::optional<Pad>()> read)
+{
+  // Shared by the two callbacks, which run on the one sampler thread.
+  struct Shared
+  {
+    int frame = 0;
+    u32 number = 0;
+    std::chrono::steady_clock::time_point sent{};
+  };
+  const auto shared = std::make_shared<Shared>();
+  m_sampler.Start(
+      [this, shared, read = std::move(read)](PadSnapshot* out) {
+        // The change stays unread, so it goes out as soon as the gap is over.
+        if (!m_may_suggest.load(std::memory_order_relaxed) ||
+            std::chrono::steady_clock::now() - shared->sent < SUGGESTION_GAP)
+        {
+          return false;
+        }
+        // Before the pad: if a frame samples in between, this names the frame it sampled for.
+        shared->frame = NextInputFrame();
+        const std::optional<Pad> pad = read();
+        if (!pad)
+          return false;
+        std::ranges::copy(*pad, out->bytes.begin());
+        out->size = static_cast<u8>(pad->size());
+        return true;
+      },
+      [this, shared](const PadSnapshot& change) {
+        Suggestion suggestion;
+        suggestion.frame = shared->frame;
+        suggestion.number = ++shared->number;
+        std::copy_n(change.bytes.begin(), suggestion.pad.size(), suggestion.pad.begin());
+        shared->sent = std::chrono::steady_clock::now();
+        m_transport.SendSuggestion(suggestion);
+        m_suggestions_sent.fetch_add(1, std::memory_order_relaxed);
+      });
+}
+
 Pads Session::PadsFor(int frame)
 {
   // The host's log decides every seat of a logged frame.
@@ -1978,10 +2092,7 @@ Pads Session::PadsFor(int frame)
       pads[s] = exact->second;
       continue;
     }
-    // Prediction: the last input known before this frame.
-    const auto after = inputs.upper_bound(frame);
-    if (after != inputs.begin())
-      pads[s] = std::prev(after)->second;
+    pads[s] = Guess(s, frame, true);
   }
   for (const auto& [seat, prefix] : m_departed)
     if (const Pad* pad = DepartedPad(seat, frame))
@@ -2035,7 +2146,9 @@ int Session::ConfirmedFrame() const
 
 void Session::ReceivePackets()
 {
-  for (const Packet& packet : m_transport.Receive())
+  const std::vector<Packet> packets = m_transport.Receive();
+  ReceiveSuggestions();
+  for (const Packet& packet : packets)
   {
     const int lead = packet.seat;
     if (packet.groups && (lead != m_config.authority_seat || !packet.roster))
@@ -2301,6 +2414,15 @@ void Session::ReceiveOne(const Packet& packet, bool input_only)
         return;
       }
       continue;
+    }
+    if (const auto guess = m_guesses[s].find(f); guess != m_guesses[s].end())
+    {
+      const bool right = guess->second.shown == pad;
+      const bool repeat_right = guess->second.repeated == pad;
+      m_stats.wrong_guesses += !right;
+      m_stats.suggestions_helped += right && !repeat_right;
+      m_stats.suggestions_hurt += !right && repeat_right;
+      m_guesses[s].erase(guess);
     }
     // A frame that already ran with a different guess must be re-run.
     if (const auto used = m_used.find(f); used != m_used.end() && used->second[s] != PadsFor(f)[s])

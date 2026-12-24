@@ -761,6 +761,8 @@ add_library(core
   Rollback/Cow.h
   Rollback/Diag.cpp
   Rollback/Diag.h
+  Rollback/EarlyInput.cpp
+  Rollback/EarlyInput.h
   Rollback/Harness.cpp
   Rollback/Harness.h
   Rollback/InputGate.cpp

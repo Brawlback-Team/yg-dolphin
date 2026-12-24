@@ -775,6 +775,12 @@ std::optional<GCPadStatus> LocalPad(int ordinal, bool for_frame)
   return pad;
 }
 
+std::optional<GCPadStatus> PeekLocalPad(int ordinal)
+{
+  const auto choice = Choose(ordinal, false);
+  return choice ? std::optional<GCPadStatus>(choice->pad) : std::nullopt;
+}
+
 VersusPadScope::VersusPadScope(bool enabled)
     : m_previous(std::exchange(s_versus_second, enabled ? &m_second : nullptr))
 {
