@@ -61,6 +61,9 @@ struct Profile
   // a different moment on each machine and desyncs them. So Orca drops every JIT block once, at the
   // end of this frame, after the codes have landed. Unset: no clear.
   std::optional<u32> jit_clear_frame;
+  // Rollback snapshots of the match only (Rollback/GameplayRegions.h), off when unset. The
+  // environment variable YG_GAMEPLAY_ONLY wins over it.
+  u32 gameplay_only = 0;
   // Game code a loader rewrites that Orca keeps running as the game's own (KeepGameCode lines):
   // every instruction fetch at `address` (MMU::TryReadInstruction, used by the JITs and
   // interpreters) gets `game` while memory there holds `loader`. Memory itself keeps the loader's

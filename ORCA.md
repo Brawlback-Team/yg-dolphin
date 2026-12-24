@@ -530,6 +530,9 @@ The header documents every knob; the main ones:
 | `YG_KEYFRAME_TEST` | Capture and load a drop-in keyframe, then check 30 re-run frames. |
 | `YG_PADREC=<file>`, `YG_LOOPBACK=<file>` | Record pads and checksums, then replay them through a real session with a late virtual remote (`_LAG`, `_JITTER`, `_SPIKE`, ...). |
 | `YG_THROTTLE=1` | Run in real time instead of unthrottled. |
+| `YG_GAMEPLAY_ONLY=1`/`0` | [Match-only snapshots](#match-only-snapshots-brawl-and-project) on or off, whatever the profile says. |
+| `YG_GAMEPLAY_REGIONS=<name or file>` | Another list of match memory than `brawl-gameplay`; turns match-only snapshots on. |
+| `YG_GPTRACE=<file>` | Writes each match frame's state hash, to compare two runs. |
 | `YG_SCENES=1`, `YG_RESULTS=1` | Log scene changes and each game's result. |
 | `YG_SHOT_EVERY`, `YG_SHOT_AT`, `YG_DUMP_FRAMES_FROM/_TO` | Screenshots and frame dumps. |
 | `YG_CLEARJIT_AT`, `YG_JITCODE_LOG`, `YG_JITCODE_CENSUS`, `YG_WATCH` | JIT history diagnostics ([Code the JIT doesn't see](#code-the-jit-doesnt-see)). |
@@ -695,6 +698,25 @@ the live build.
   controller (bit `0x80` of byte 0, `UNPLUGGED_PAD`). Pads travel as 8 bytes (`PadCodec.h`).
 - **Inputs read where the game reads them.** `Rollback::InputOverride` supplies each poll; the
   [SI relatch](#input-latency) makes the game read the pads the hook just set.
+
+### Match-only snapshots (Brawl and Project+)
+
+`Rollback/GameplayRegions.*`. Most of a whole-machine snapshot never decides who wins. During a match
+a snapshot can hold only the memory the match uses, listed in `Data/Sys/Rollback/brawl-gameplay.json`,
+and the main thread's registers and clock. The list is adapted from
+[Brawl Online](https://github.com/sarahkittyy/brawlonline.net) by Sarah Ohlin (GPL-2.0-or-later).
+
+- **When.** From the moment the scene has finished loading (and game frame 30) until game set.
+  Everything else (menus, loading, results, other games) keeps whole-machine snapshots. A change of
+  kind forgets the older snapshots, so the session first waits until no rollback can need them
+  (`Game::WantsFinalSave`).
+- **Desync check.** The rest of RAM differs between machines that rolled back differently, so in a
+  match the checksum covers the match state instead: frame, random seeds, and each fighter's damage,
+  stocks, position and action (`GameplayStateHash`). A joiner's replay is checked the same way.
+- **What the list relies on.** `require_words` names the game patches it needs
+  (`Data/Sys/Orca/PPLUS321.patches`). Without them a match keeps whole-machine snapshots.
+- **Turning it on.** `GameplayOnly = 1` in a profile, or `YG_GAMEPLAY_ONLY=1`; `0` turns it off. The
+  hash of the list is in the compatibility key, so players with and without it never meet.
 
 ## Determinism across hosts
 

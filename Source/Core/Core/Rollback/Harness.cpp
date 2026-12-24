@@ -47,7 +47,9 @@
 #include "Core/Orca/UX/UX.h"
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/PowerPC/MMU.h"
+#include "Core/Rollback/Cow.h"
 #include "Core/Rollback/Diag.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/Loopback.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/Rollback/Rollback.h"
@@ -655,6 +657,9 @@ void SyncTest(Core::System& system)
   rec.dev = XXH3_64bits(state.data(), state.size());
   rec.regions = HashRegions(system);
   rec.ram = XXH3_64bits(rec.regions.data(), rec.regions.size() * sizeof(u64));
+  // With gameplay-only snapshots a load restores only part of RAM: compare the gameplay state.
+  if (Cow::HasTrackedRegions())
+    rec.ram = GameplayStateHash(system);
   if (s_diag || s_sections)
   {
     rec.dev_buf.assign(state.begin(), state.end());
@@ -894,7 +899,8 @@ void LogLoopbackResult(int frame)
 {
   const LoopbackRun& run = Lb();
   // Checksums must have kept flowing until the end, not just started.
-  const int expected = run.stats.confirmed_frame / s_lb_checksum_every - 2;
+  const int expected =
+      run.stats.confirmed_frame / s_lb_checksum_every - 2 - run.stats.checksums_skipped;
   // With a silent remote, the session must give up after the silence starts, and every checksum
   // before that must still match.
   const bool pass = s_lb_silent_from >= 0 ? run.gave_up_at >= s_lb_silent_from &&
@@ -1478,12 +1484,10 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   // For YG_PADREC: the RAM checksum at the start of the next frame. Its pads are written below.
   u64 recorded_checksum = 0;
   bool record_here = s_padrec && first_pass_here && s_rewind_to < 0;
+  // The checksum a session compares (ComparableRamChecksum). With gameplay-only snapshots, record
+  // with YG_SAVE_ONLY_FROM=0 so this run switches into them at the same frames.
   if (record_here)
-  {
-    auto& memory = system.GetMemory();
-    recorded_checksum = RamChecksum({memory.GetRAM(), memory.GetRamSize()},
-                                    {memory.GetEXRAM(), memory.GetExRamSize()});
-  }
+    recorded_checksum = ComparableRamChecksum(system);
 
   if (first_pass_here && s_dump_frames_from >= 0 && frame_here == s_dump_frames_from)
     Config::SetCurrent(Config::MAIN_MOVIE_DUMP_FRAMES, true);

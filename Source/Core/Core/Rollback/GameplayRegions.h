@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "Core/Orca/Profile.h"
 
 namespace Core
 {
@@ -34,11 +35,35 @@ struct ResolvedGameplayRegions
   u64 total_bytes = 0;
 };
 
-// True when YG_GAMEPLAY_ONLY=1 (or YG_GAMEPLAY_REGIONS is set).
+// A rollback mode's value: the environment variable when it is set ("0" turns the mode off), else
+// the running game's profile.
+int RollbackSwitch(const char* variable, u32 Orca::Profile::*setting);
+
+// GameplayOnly in the profile or YG_GAMEPLAY_ONLY is 1 (or YG_GAMEPLAY_REGIONS is set).
 bool GameplayOnlyEnabled();
+
+// For the session compatibility key: empty when gameplay-only snapshots are off, else the hash of
+// the region set file. Peers must agree on both: a rollback restores only the tracked bytes, and
+// the desync checksum is GameplayStateHash instead of all of RAM.
+std::string GameplayKeyPart();
 
 // True when Brawl/P+ is in scMelee with match heaps allocated and gameplay frame >= min_frame.
 bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame = 10);
+
+// True in scMelee once the match is decided (stOperatorRuleMelee isGameSet), or when that byte
+// cannot be read there.
+bool IsGameSet(Core::System& system);
+
+// True in scMelee once every load object of the scene reports ready: the match has started. Before
+// that the scene is loading, though its heaps exist and its frame counter runs.
+bool HasMatchStarted(Core::System& system);
+
+// True in match gameplay (started, frame >= 30) before game set.
+bool IsMatchLive(Core::System& system);
+
+// True when gameplay-only snapshots are safe: the match is live (IsMatchLive) and no file request
+// is queued or in progress.
+bool CanUseGameplayOnlySnapshots(Core::System& system);
 
 // Current Brawl/P+ in-match frame counter (GAME_FRAME + 4), or 0 if unavailable.
 u32 CurrentMeleeGameFrame(Core::System& system);

@@ -25,6 +25,7 @@
 #include "Core/Orca/Session/Online.h"
 #include "Core/Orca/UX/GamePatches.h"
 #include "Core/Orca/UX/UX.h"
+#include "Core/Rollback/GameplayRegions.h"
 
 namespace
 {
@@ -147,8 +148,8 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
   ASSERT_TRUE(original) << error;
   ASSERT_TRUE(updated) << error;
   // PPLUS321 adds groups at the end: pads read on the main thread (16 words),
-  // Project+'s light press made to work there (10 words).
-  ASSERT_EQ(original->size() + 26, updated->size());
+  // Project+'s light press made to work there (10 words), no photo from the pause menu (4 words).
+  ASSERT_EQ(original->size() + 30, updated->size());
   for (size_t i = original->size(); i < updated->size(); ++i)
   {
     const auto& extra = (*updated)[i];
@@ -156,6 +157,7 @@ TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
     EXPECT_TRUE((extra.address >= 0x80028B20 && extra.address <= 0x80028B58) ||
                 extra.address == 0x800171CC || extra.address == 0x80575AEC ||
                 extra.address == 0x80575B24 ||
+                (extra.address >= 0x800F10DC && extra.address <= 0x800F10E8) ||
                 (extra.address >= 0x806F2674 && extra.address <= 0x806F2690));
   }
   unsigned moved = 0;

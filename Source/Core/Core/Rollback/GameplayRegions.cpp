@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// The region set format, its JSON reader and the code that finds the game's heaps, module sections
+// and sound memory are adapted from Brawl Online by Sarah Ohlin (GPL-2.0-or-later):
+// https://github.com/sarahkittyy/brawlonline.net, core/src/Rollback/GameplayRollback.cpp
+
 #include "Core/Rollback/GameplayRegions.h"
 
 #include <algorithm>
@@ -33,6 +37,18 @@ constexpr u32 MEM2_PHYS = 0x10000000u;
 namespace Addr
 {
 constexpr u32 SCENE_MANAGER_PTR = 0x805A0060u;
+// scMelee's stOperatorRuleMelee, and its isGameSet byte (nonzero once the match is decided).
+constexpr u32 SC_MELEE_RULE = 0x54u;
+constexpr u32 RULE_IS_GAME_SET = 0x74u;
+// scMelee is the game's match scene. Its process counts the scene's load objects that report ready
+// (u8 at +0xD0) up to their number (u8 at +0xD1), from 0 on every pass; the match starts once all
+// of them are.
+constexpr u32 SC_MELEE_READY = 0xD0u;
+constexpr u32 SC_MELEE_READY_OF = 0xD1u;
+// gfFileIOManager (r13-0x442c), its queued-request list, and the list's array (u16 count at +2).
+constexpr u32 FILE_IO_MANAGER_PTR = 0x8059FFF4u;
+constexpr u32 FILE_IO_REQUESTS = 0x8u;
+constexpr u32 REQUEST_LIST_ARRAY = 0x18u;
 constexpr u32 HEAP_INFOS = 0x80494958u;
 constexpr u32 HEAP_INFO_COUNT = 0x48u;
 constexpr u32 OS_MODULE_LIST_HEAD = 0x800030C8u;
@@ -41,8 +57,6 @@ constexpr u32 SND_HEAP_SYS = 0x2D0u;
 constexpr u32 SND_ARCHIVE_PLAYER = 0x18Cu;
 constexpr u32 SAP_GROUP_TABLE = 0x14u;
 constexpr u32 GAME_FRAME = 0x901812A0u;
-constexpr u32 GAME_GLOBAL_PTR = 0x805A00E0u;
-constexpr u32 GG_MODE_MELEE = 0x08u;
 constexpr u32 MTRAND_DEFAULT_SEED = 0x805A00BCu;
 constexpr u32 MTRAND_OTHER_SEED = 0x805A0424u;
 constexpr u32 LIBC_RAND_NEXT = 0x8059FF58u;
@@ -94,12 +108,24 @@ public:
     return Common::swap32(v);
   }
 
+  std::optional<u8> U8(u32 addr) const
+  {
+    const u8* p = Ptr(addr, 1);
+    return p ? std::optional<u8>(*p) : std::nullopt;
+  }
+
   std::optional<u32> Ptr32(u32 addr) const
   {
     const auto v = U32(addr);
     if (!v || !IsMemAddr(*v))
       return std::nullopt;
     return v;
+  }
+
+  bool EqualsCStr(u32 addr, const char* expected, u32 len) const
+  {
+    const u8* p = Ptr(addr, len + 1);
+    return p && p[len] == 0 && std::memcmp(p, expected, len) == 0;
   }
 
   std::optional<std::string> CStr(u32 addr, u32 max_len = 64) const
@@ -146,6 +172,9 @@ struct RegionSetSpec
   std::vector<VirtRange> add;
   std::vector<VirtRange> remove;
   std::vector<VirtRange> exclude;
+  // [address, word]: code the set depends on (a game patch). Without every word in RAM the match
+  // keeps whole-machine snapshots.
+  std::vector<std::pair<u32, u32>> require_words;
 };
 
 std::optional<u32> ParseJsonU32(const picojson::value& v)
@@ -191,14 +220,9 @@ bool ParseRangeArray(const picojson::value* v, std::vector<VirtRange>* out)
   return true;
 }
 
-std::optional<RegionSetSpec> LoadRegionSetSpec()
+// The region set file: YG_GAMEPLAY_REGIONS as a path, or as a name under Sys/Rollback/.
+std::string RegionSetPath()
 {
-  static std::optional<RegionSetSpec> s_cached;
-  static bool s_attempted = false;
-  if (s_attempted)
-    return s_cached;
-  s_attempted = true;
-
   const char* env_path = std::getenv("YG_GAMEPLAY_REGIONS");
   std::string path =
       (env_path && *env_path) ? std::string(env_path) : std::string("brawl-gameplay");
@@ -208,7 +232,18 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
       path += ".json";
     path = File::GetSysDirectory() + "Rollback/" + path;
   }
+  return path;
+}
 
+std::optional<RegionSetSpec> LoadRegionSetSpec()
+{
+  static std::optional<RegionSetSpec> s_cached;
+  static bool s_attempted = false;
+  if (s_attempted)
+    return s_cached;
+  s_attempted = true;
+
+  const std::string path = RegionSetPath();
   std::string json;
   if (!File::ReadFileToString(path, json))
   {
@@ -261,17 +296,33 @@ std::optional<RegionSetSpec> LoadRegionSetSpec()
     ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid range entry in {}", path);
     return std::nullopt;
   }
+  if (const auto* v = get("require_words"); v && v->is<picojson::array>())
+  {
+    for (const auto& e : v->get<picojson::array>())
+    {
+      const bool pair = e.is<picojson::array>() && e.get<picojson::array>().size() >= 2;
+      const auto addr = pair ? ParseJsonU32(e.get<picojson::array>()[0]) : std::nullopt;
+      const auto word = pair ? ParseJsonU32(e.get<picojson::array>()[1]) : std::nullopt;
+      if (!addr || !word || !IsMemAddr(*addr, 4))
+      {
+        ERROR_LOG_FMT(ROLLBACK, "GameplayRegions: invalid require_words entry in {}", path);
+        return std::nullopt;
+      }
+      spec.require_words.emplace_back(*addr, *word);
+    }
+  }
 
   s_cached = std::move(spec);
   return s_cached;
 }
 
-std::string CurrentSceneName(const GuestReader& g)
+// True when the current scene's name is `name`; reads it in place (called every frame).
+bool SceneIs(const GuestReader& g, const char* name)
 {
   const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
   const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
   const auto name_ptr = scene ? g.Ptr32(*scene) : std::nullopt;
-  return name_ptr ? g.CStr(*name_ptr, 32).value_or("") : std::string{};
+  return name_ptr && g.EqualsCStr(*name_ptr, name, static_cast<u32>(std::strlen(name)));
 }
 
 std::vector<HeapInfo> ReadHeapTable(const GuestReader& g)
@@ -401,16 +452,31 @@ void AppendPhysRange(std::vector<PhysRange>* out, const VirtRange& vr)
 }
 }  // namespace
 
+int RollbackSwitch(const char* variable, u32 Orca::Profile::*setting)
+{
+  if (const char* v = std::getenv(variable); v && *v)
+    return std::atoi(v);
+  const Orca::Profile* const profile = Orca::ActiveProfile();
+  return profile ? static_cast<int>(profile->*setting) : 0;
+}
+
 bool GameplayOnlyEnabled()
 {
-  static const bool enabled = [] {
-    if (const char* v = std::getenv("YG_GAMEPLAY_ONLY"); v && v[0] == '1')
-      return true;
-    if (const char* p = std::getenv("YG_GAMEPLAY_REGIONS"); p && *p)
-      return true;
-    return false;
+  static const bool own_regions = [] {
+    const char* p = std::getenv("YG_GAMEPLAY_REGIONS");
+    return p && *p;
   }();
-  return enabled;
+  return own_regions || RollbackSwitch("YG_GAMEPLAY_ONLY", &Orca::Profile::gameplay_only) == 1;
+}
+
+std::string GameplayKeyPart()
+{
+  if (!GameplayOnlyEnabled())
+    return {};
+  std::string contents;
+  if (!File::ReadFileToString(RegionSetPath(), contents))
+    return "|gameplay=-";
+  return fmt::format("|gameplay={:016x}", XXH3_64bits(contents.data(), contents.size()));
 }
 
 u32 CurrentMeleeGameFrame(Core::System& system)
@@ -422,22 +488,80 @@ u32 CurrentMeleeGameFrame(Core::System& system)
 bool IsInMeleeGameplay(Core::System& system, u32 min_game_frame)
 {
   const GuestReader g(system.GetMemory());
-  if (CurrentSceneName(g) != "scMelee")
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto name_ptr = scene ? g.Ptr32(*scene) : std::nullopt;
+  if (!name_ptr || !g.EqualsCStr(*name_ptr, "scMelee", 7))
     return false;
   if (g.U32(Addr::GAME_FRAME + 4).value_or(0) < min_game_frame)
     return false;
-  // Require at least Fighter1Instance and Stage heaps to be present.
-  const auto heaps = ReadHeapTable(g);
+  // Require at least Fighter1Instance and StageInstance heaps to be present (zero allocations).
   bool has_fighter = false;
   bool has_stage = false;
-  for (const auto& h : heaps)
+  for (u32 i = 1; i < Addr::HEAP_INFO_COUNT && !(has_fighter && has_stage); ++i)
   {
-    if (h.name == "Fighter1Instance")
+    const u32 entry = Addr::HEAP_INFOS + 16 * i;
+    const auto np = g.U32(entry);
+    const auto pool = g.U32(entry + 4);
+    const auto size = g.U32(entry + 8);
+    if (!np || !pool || !size || *size == 0 || !IsMemAddr(*np) || !IsMemAddr(*pool, *size))
+      continue;
+    if (!has_fighter && g.EqualsCStr(*np, "Fighter1Instance", 16))
       has_fighter = true;
-    else if (h.name == "StageInstance")
+    else if (!has_stage && g.EqualsCStr(*np, "StageInstance", 13))
       has_stage = true;
   }
   return has_fighter && has_stage;
+}
+
+bool IsGameSet(Core::System& system)
+{
+  const GuestReader g(system.GetMemory());
+  if (!SceneIs(g, "scMelee"))
+    return false;
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto rule = scene ? g.Ptr32(*scene + Addr::SC_MELEE_RULE) : std::nullopt;
+  const auto game_set = rule ? g.U32(*rule + Addr::RULE_IS_GAME_SET) : std::nullopt;
+  return !game_set || (*game_set >> 24) != 0;
+}
+
+bool HasMatchStarted(Core::System& system)
+{
+  const GuestReader g(system.GetMemory());
+  if (!SceneIs(g, "scMelee"))
+    return false;
+  const auto mgr = g.Ptr32(Addr::SCENE_MANAGER_PTR);
+  const auto scene = mgr ? g.Ptr32(*mgr + 4) : std::nullopt;
+  const auto ready = scene ? g.U8(*scene + Addr::SC_MELEE_READY) : std::nullopt;
+  const auto of = scene ? g.U8(*scene + Addr::SC_MELEE_READY_OF) : std::nullopt;
+  return ready && of && *of != 0 && *ready >= *of;
+}
+
+bool IsMatchLive(Core::System& system)
+{
+  // The match is over at game set (stOperatorRuleMelee isGameSet), well before the scene changes:
+  // the game starts freeing the match's objects a few frames before scMelee ends, and that
+  // untracked teardown must not run on a guess that a gameplay-only snapshot cannot undo.
+  // It begins when the scene's loads are done, not at a game frame: while they run, the frame
+  // counter counts too and can pass 30, then starts again from 0. Until then the background music
+  // stream's first load (its own thread, untracked) decides when the match starts.
+  return IsInMeleeGameplay(system, 30) && HasMatchStarted(system) && !IsGameSet(system);
+}
+
+bool CanUseGameplayOnlySnapshots(Core::System& system)
+{
+  if (!IsMatchLive(system))
+    return false;
+  // The file thread (gfFileIOThread) loads into tracked heaps while its own state is untracked,
+  // so a gameplay-only load in the middle of a file request leaves the two out of step: only use
+  // gameplay-only snapshots while no request is queued or in progress.
+  const GuestReader g(system.GetMemory());
+  const auto file_io = g.Ptr32(Addr::FILE_IO_MANAGER_PTR);
+  const auto requests = file_io ? g.Ptr32(*file_io + Addr::FILE_IO_REQUESTS) : std::nullopt;
+  const auto array = requests ? g.Ptr32(*requests + Addr::REQUEST_LIST_ARRAY) : std::nullopt;
+  const auto count = array ? g.U32(*array) : std::nullopt;
+  return count && (*count & 0xFFFFu) == 0;
 }
 
 std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& system)
@@ -447,6 +571,17 @@ std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& syst
     return std::nullopt;
 
   const GuestReader g(system.GetMemory());
+  for (const auto& [addr, word] : spec->require_words)
+  {
+    if (g.U32(addr) != word)
+    {
+      WARN_LOG_FMT(ROLLBACK,
+                   "GameplayRegions: {} needs {:08x} at {:08x} (a game patch); whole-machine "
+                   "snapshots this match",
+                   spec->name, word, addr);
+      return std::nullopt;
+    }
+  }
   const auto heaps = ReadHeapTable(g);
 
   std::vector<PhysRange> include;

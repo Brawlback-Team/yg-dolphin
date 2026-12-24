@@ -43,12 +43,15 @@ public:
   RingPort& operator=(const RingPort&) = delete;
 
   bool Save(int frame) override;
+  void SetSaveIsFinal(bool final) override { m_save_is_final = final; }
+  bool WantsFinalSave() const override { return m_ring.WouldSwitch(m_system); }
   void RequestPortableSave(int frame) { m_portable_frame = frame; }
   u64 BeginExport(int frame, MachineImage* image) const { return m_ring.BeginExport(frame, image); }
   bool Load(int frame) override;
   void SetPads(int frame, const Orca::Net::Pads& pads) override;
   void SetResimulating(bool resimulating) override;
   std::optional<u64> SnapshotChecksum(int frame) override;
+  bool SnapshotDropped(int frame) const override;
   std::vector<u16> BlockMap(int frame) const override;
   std::string HostCpu() const override;
   void ResetPacing() override;
@@ -86,6 +89,8 @@ private:
   double m_save_ms = 0;
   std::array<GCPadStatus, Orca::Net::MAX_SEATS> m_pads;
   bool m_unthrottled;
+  // SetSaveIsFinal: the ring may switch snapshot kinds only at a final save.
+  bool m_save_is_final = false;
   bool m_resimulating = false;
   bool m_catching_up = false;
   // The frame saved since the emulator last ran, since a stalled boundary asks to save it again.

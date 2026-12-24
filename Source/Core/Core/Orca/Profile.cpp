@@ -895,6 +895,8 @@ std::optional<Profile> LoadProfileFrom(const std::string& sys_directory, const s
         profile.boot_nand_frame = number;
       else if (key == "JitClearFrame")
         profile.jit_clear_frame = number;
+      else if (key == "GameplayOnly")
+        profile.gameplay_only = number;
       else
         return fail(fmt::format("unknown key {}", key));
     }

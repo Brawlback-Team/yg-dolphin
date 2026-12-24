@@ -18,6 +18,7 @@
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/Session/Replay.h"
 #include "Core/Rollback/Diag.h"
+#include "Core/Rollback/GameplayRegions.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/System.h"
 #include "VideoCommon/Fifo.h"
@@ -124,7 +125,7 @@ bool RingPort::Save(int frame)
   // core captures the video thread's side in the command stream instead.
   if (m_system.IsDualCoreMode() && !m_system.GetFifo().DualCoreNG())
     m_system.GetFifo().SyncGPU(Fifo::SyncGPUReason::Other, true);
-  const bool allocated = m_ring.Save(m_system, frame, frame == m_portable_frame);
+  const bool allocated = m_ring.Save(m_system, frame, m_save_is_final, frame == m_portable_frame);
   double ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   if (Diag::SnapTime())
@@ -192,6 +193,11 @@ void RingPort::SetPads(int frame, const Orca::Net::Pads& pads)
       timing.SetThrottleReference(reference);
     }
   }
+}
+
+bool RingPort::SnapshotDropped(int frame) const
+{
+  return m_ring.DroppedBySwitch(frame);
 }
 
 void RingPort::SetCatchingUp(bool catching_up)
