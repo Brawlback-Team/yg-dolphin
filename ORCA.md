@@ -723,6 +723,12 @@ and the main thread's registers and clock. The list is adapted from
   file, the frame boundary holds the game while the thread does the whole read, and every load is done
   at the same frame on every machine (`Rollback/FileLoadHold.*`). A read that never ends stops the
   session after 600 video frames. `YG_FILE_HOLD=0` turns the hold off.
+- **Devices.** Video, sound, disc and IOS are not in these snapshots. While frames run again their
+  events wait and the clock is put back afterwards (`Rollback/DevicePause.*`), so machines with
+  different rollbacks keep the same clocks and are still in step when the match ends. Disc reads then
+  take no seek time, and a file load is reported as finished in the middle of a video frame. In the
+  menus the checksum covers the scene and the game's global memory (`MenuStateHash`).
+- Project+ 3.2.1's profile turns match-only snapshots on.
 
 ## Determinism across hosts
 

@@ -52,6 +52,7 @@
 #include "Core/PowerPC/JitInterface.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/Rollback/Cow.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/GameplayRegions.h"
@@ -279,6 +280,8 @@ std::optional<u64> StateChecksum(Core::System& system)
 {
   if (UsesGameplayChecksum(system))
     return GameplayStateHash(system);
+  if (DevicePause::Enabled())
+    return MenuStateHash(system);
   return std::nullopt;
 }
 }  // namespace
@@ -508,6 +511,7 @@ bool SnapshotRing::Save(Core::System& system, s64 frame, bool may_switch, bool p
 
   if (m_gameplay_mode)
   {
+    DevicePause::NoteFrame(system, frame);
     const auto t0 = std::chrono::steady_clock::now();
     const auto& ppc = system.GetPPCState();
     std::memcpy(slot->cpu_regs.gpr, ppc.gpr, sizeof(ppc.gpr));
@@ -553,6 +557,7 @@ bool SnapshotRing::Save(Core::System& system, s64 frame, bool may_switch, bool p
   };
   const auto buffers_before = buffers();
 
+  DevicePause::End(system, "a whole-machine save");
   // Non-RAM state first, so anything DoState writes into RAM is in the RAM snapshot.
   const auto t0 = std::chrono::steady_clock::now();
   {
@@ -782,6 +787,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
       ppc.spr[kGameplaySPRs[i]] = slot->cpu_regs.spr[i];
     ppc.pc = slot->cpu_regs.pc;
     ppc.npc = slot->cpu_regs.npc;
+    DevicePause::Begin(system, frame);
     // The clock goes on from where it was at the save (Slot::CpuRegs::time_base).
     auto& timing = system.GetCoreTiming();
     timing.SetFakeTBStartValue(slot->cpu_regs.time_base);
@@ -789,6 +795,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
   }
   else
   {
+    DevicePause::Forget(system);
     bool ok;
     {
       SnapshotScope scope;
@@ -847,6 +854,7 @@ bool SnapshotRing::LoadSlot(Core::System& system, s64 frame, bool redisplay)
 
 bool SnapshotRing::Capture(Core::System& system, MachineImage* image, bool stop_journal)
 {
+  DevicePause::End(system, "a machine image");
   Common::UniqueBuffer<u8> state;
   std::size_t state_size;
   {
@@ -1064,6 +1072,7 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
   // While a file load holds the game, this hook fires once a video frame; that is not a new frame.
   if (FileLoadHold::OnBoundary(guard))
     return;
+  DevicePause::OnBoundary(guard);
   Orca::Status::GameStarted();
   // A loader's codes rewrite game code without invalidating the JIT, so clear it once at the
   // profile's jit_clear_frame. Count only first runs (a joiner's catch-up counts; a rollback's

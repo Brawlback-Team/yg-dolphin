@@ -757,6 +757,8 @@ add_library(core
   PowerPC/SignatureDB/SignatureDB.h
   Rollback/Cow.cpp
   Rollback/Cow.h
+  Rollback/DevicePause.cpp
+  Rollback/DevicePause.h
   Rollback/Diag.cpp
   Rollback/Diag.h
   Rollback/FileLoadHold.cpp

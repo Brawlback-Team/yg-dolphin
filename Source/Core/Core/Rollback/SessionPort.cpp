@@ -17,6 +17,7 @@
 #include "Core/Orca/Profile.h"
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/Session/Replay.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/Diag.h"
 #include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/GameplayRegions.h"
@@ -106,6 +107,7 @@ RingPort::~RingPort()
   if (s_active == this)
     s_active = nullptr;
   m_ring.Reset(m_system);
+  DevicePause::End(m_system);
   Rollback::SetResimulating(false);
   FileLoadHold::DropHold();
   if (m_unthrottled)
@@ -127,7 +129,10 @@ bool RingPort::Save(int frame)
   // core captures the video thread's side in the command stream instead.
   if (m_system.IsDualCoreMode() && !m_system.GetFifo().DualCoreNG())
     m_system.GetFifo().SyncGPU(Fifo::SyncGPUReason::Other, true);
-  const bool allocated = m_ring.Save(m_system, frame, m_save_is_final, frame == m_portable_frame);
+  // A whole-machine save needs the devices: a re-run past the end of a match leaves the switch to
+  // the next first run (WantsFinalSave), so its last frames do not run with the devices on.
+  const bool may_switch = m_save_is_final && !DevicePause::Active();
+  const bool allocated = m_ring.Save(m_system, frame, may_switch, frame == m_portable_frame);
   double ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   if (Diag::SnapTime())
@@ -170,7 +175,8 @@ bool RingPort::Load(int frame)
 void RingPort::SetPads(int frame, const Orca::Net::Pads& pads)
 {
   Orca::Net::ReplayRecordingScope::RecordPads(frame, pads);
-  // Called once for every frame about to run.
+  // Called once for every frame about to run. Not every frame is saved.
+  DevicePause::NoteFrame(m_system, frame);
   for (std::size_t port = 0; port < pads.size(); ++port)
     m_pads[port] = Orca::Net::DecodePad(pads[port]);
   m_saved_since_run = -1;
@@ -225,6 +231,8 @@ void RingPort::SetResimulating(bool resimulating)
 {
   // While re-running, emulation is unthrottled, rendering is skipped and audio is dropped.
   m_resimulating = resimulating;
+  if (!resimulating)
+    DevicePause::End(m_system);
   Rollback::SetResimulating(resimulating || m_catching_up);
   if (!resimulating && m_reference_before_load)
   {

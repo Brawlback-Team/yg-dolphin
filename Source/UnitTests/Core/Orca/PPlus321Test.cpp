@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -31,6 +32,18 @@ namespace
 {
 const std::string SYS =
     (std::filesystem::path(__FILE__).parent_path() / "../../../../Data/Sys/").string();
+
+void SetEnv(const char* name, const std::string& value)
+{
+#ifdef _WIN32
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty())
+    unsetenv(name);
+  else
+    setenv(name, value.c_str(), 1);
+#endif
+}
 
 class OrcaPPlus321 : public testing::Test
 {
@@ -89,6 +102,30 @@ TEST_F(OrcaPPlus321, ReleasePinsAndForcedMachine)
   Config::AddLayer(Orca::GenerateConfigLoader(*next));
   EXPECT_TRUE(Config::Get(Config::MAIN_WII_SD_CARD));
   EXPECT_FALSE(Config::Get(Config::MAIN_ALLOW_SD_WRITES));
+}
+
+TEST_F(OrcaPPlus321, MatchOnlySnapshotsComeFromTheProfileUnlessTheEnvironmentSays)
+{
+  constexpr const char* VARIABLE = "YG_GAMEPLAY_ONLY";
+  const std::string before = Orca::GetEnv(VARIABLE);
+  SetEnv(VARIABLE, "");
+  Orca::SetActiveProfile(std::nullopt);
+  EXPECT_FALSE(Rollback::GameplayOnlyEnabled());
+  Orca::SetActiveProfile(old);  // 3.2 says nothing about them
+  EXPECT_FALSE(Rollback::GameplayOnlyEnabled());
+  Orca::SetActiveProfile(next);
+  EXPECT_TRUE(Rollback::GameplayOnlyEnabled());
+  const std::string key = Rollback::GameplayKeyPart();
+  EXPECT_TRUE(key.starts_with("|gameplay=")) << key;
+  EXPECT_FALSE(key.starts_with("|gameplay=-")) << key;
+  SetEnv(VARIABLE, "0");
+  EXPECT_FALSE(Rollback::GameplayOnlyEnabled());
+  EXPECT_EQ(Rollback::GameplayKeyPart(), "");
+  Orca::SetActiveProfile(old);
+  SetEnv(VARIABLE, "1");
+  EXPECT_TRUE(Rollback::GameplayOnlyEnabled());
+  SetEnv(VARIABLE, before);
+  Orca::SetActiveProfile(std::nullopt);
 }
 
 TEST_F(OrcaPPlus321, BothReleasesUseProjectPlusRules)

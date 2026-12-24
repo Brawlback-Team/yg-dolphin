@@ -264,6 +264,9 @@ CSIDevice_GCController::HandleButtonCombos(const GCPadStatus& pad_status)
   {
     const u64 current_time = m_system.GetCoreTiming().GetTicks();
     const u32 ticks_per_second = m_system.GetSystemTimers().GetTicksPerSecond();
+    // Orca: the ticks go back at the end of a device pause (Core/Rollback/DevicePause.h).
+    if (current_time < m_timer_button_combo_start)
+      m_timer_button_combo_start = current_time;
     if (u32(current_time - m_timer_button_combo_start) > ticks_per_second * 3)
     {
       if (m_last_button_combo == COMBO_RESET)

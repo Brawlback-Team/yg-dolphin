@@ -89,5 +89,9 @@ std::optional<ResolvedGameplayRegions> ResolveGameplayRegions(Core::System& syst
 // Deterministic hash of key Brawl/P+ gameplay state (game frame, RNG seeds, fighter damage/stocks/
 // positions/action states) for verifying zero-desync equivalence between rollback and reference.
 u64 GameplayStateHash(Core::System& system);
+// The menus' desync checksum with DevicePause: nothing brings all of RAM back in step after a match.
+// It is GameplayStateHash, the scene, and the game's own records (rules, selections, results). Not
+// drawing, sound or thread memory, which rollbacks leave different.
+u64 MenuStateHash(Core::System& system);
 void FlushGameplayTrace();
 }  // namespace Rollback

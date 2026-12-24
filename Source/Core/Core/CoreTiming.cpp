@@ -24,6 +24,7 @@
 #include "Core/HW/SystemTimers.h"
 #include "Core/Orca/Perf.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/Rollback/FileLoadHold.h"
 #include "Core/Rollback/Rollback.h"
 #include "Core/System.h"
@@ -134,6 +135,7 @@ void CoreTimingManager::Shutdown()
   std::lock_guard lk(m_ts_write_lock);
   MoveEvents();
   ClearPendingEvents();
+  Rollback::DevicePause::Reset();
   UnregisterAllEvents();
   CPUThreadConfigCallback::RemoveConfigChangedCallback(m_registered_config_callback_id);
   m_frame_hook.reset();
@@ -176,6 +178,10 @@ void CoreTimingManager::RefreshConfig()
 
 void CoreTimingManager::DoState(PointerWrap& p)
 {
+  // A savestate made during a pause: the events set aside belong in it.
+  if (!p.IsReadMode())
+    Rollback::DevicePause::End(m_system, "a savestate");
+
   std::lock_guard lk(m_ts_write_lock);
   p.Do(m_globals.slice_length);
   p.Do(m_globals.global_timer);
@@ -275,9 +281,48 @@ u64 CoreTimingManager::GetIdleTicks() const
   return static_cast<u64>(m_idled_cycles);
 }
 
+void CoreTimingManager::SetEventsAside(bool (*runs_on)(const char*))
+{
+  MoveEvents();
+  m_aside_ticks = static_cast<s64>(GetTicks());
+  m_aside_runs_on = runs_on;
+  m_aside_events.clear();
+  std::erase_if(m_event_queue, [this](const Event& ev) {
+    if (m_aside_runs_on(ev.type->name->c_str()))
+      return false;
+    m_aside_events.push_back(ev);
+    return true;
+  });
+  std::ranges::make_heap(m_event_queue, std::ranges::greater{});
+}
+
+void CoreTimingManager::PutEventsBack()
+{
+  if (!m_aside_runs_on)
+    return;
+  MoveEvents();
+  const s64 ran = static_cast<s64>(GetTicks()) - m_aside_ticks;
+  m_globals.global_timer -= ran;
+  for (Event& ev : m_event_queue)
+    ev.time -= ran;
+  m_event_queue.insert(m_event_queue.end(), m_aside_events.begin(), m_aside_events.end());
+  std::ranges::make_heap(m_event_queue, std::ranges::greater{});
+  DropAsideEvents();
+  // The slice under way may reach past the first event.
+  if (!m_is_global_timer_sane && !m_event_queue.empty())
+    ForceExceptionCheck(m_event_queue.front().time - static_cast<s64>(GetTicks()));
+}
+
+void CoreTimingManager::DropAsideEvents()
+{
+  m_aside_runs_on = nullptr;
+  m_aside_events.clear();
+}
+
 void CoreTimingManager::ClearPendingEvents()
 {
   m_event_queue.clear();
+  DropAsideEvents();
 }
 
 void CoreTimingManager::ScheduleEvent(s64 cycles_into_future, EventType* event_type, u64 userdata,
@@ -300,6 +345,13 @@ void CoreTimingManager::ScheduleEvent(s64 cycles_into_future, EventType* event_t
 
   if (from_cpu_thread)
   {
+    if (m_aside_runs_on && !m_aside_runs_on(event_type->name->c_str()))
+    {
+      m_aside_events.emplace_back(
+          Event{m_aside_ticks + cycles_into_future, m_event_fifo_id++, userdata, event_type});
+      return;
+    }
+
     s64 timeout = GetTicks() + cycles_into_future;
 
     // If this event needs to be scheduled before the next advance(), force one early
@@ -326,6 +378,7 @@ void CoreTimingManager::ScheduleEvent(s64 cycles_into_future, EventType* event_t
 
 void CoreTimingManager::RemoveEvent(EventType* event_type)
 {
+  std::erase_if(m_aside_events, [&](const Event& e) { return e.type == event_type; });
   const size_t erased =
       std::erase_if(m_event_queue, [&](const Event& e) { return e.type == event_type; });
 
@@ -359,6 +412,14 @@ void CoreTimingManager::MoveEvents()
 {
   while (!m_ts_queue.Empty())
   {
+    if (const Event& next = m_ts_queue.Front();
+        m_aside_runs_on && !m_aside_runs_on(next.type->name->c_str()))
+    {
+      m_aside_events.emplace_back(
+          Event{m_aside_ticks + next.time, m_event_fifo_id++, next.userdata, next.type});
+      m_ts_queue.Pop();
+      continue;
+    }
     auto& ev = m_event_queue.emplace_back(m_ts_queue.Front());
     m_ts_queue.Pop();
 
@@ -385,6 +446,9 @@ void CoreTimingManager::Advance()
   m_globals.slice_length = MAX_SLICE_LENGTH;
 
   m_is_global_timer_sane = true;
+
+  if (m_aside_runs_on && m_globals.global_timer > m_aside_deadline)
+    Rollback::DevicePause::OnStuck(m_system);
 
   while (!m_event_queue.empty() && m_event_queue.front().time <= m_globals.global_timer)
   {

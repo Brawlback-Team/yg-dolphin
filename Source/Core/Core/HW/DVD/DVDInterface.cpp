@@ -39,6 +39,7 @@
 #include "Core/IOS/IOS.h"
 #include "Core/Movie.h"
 #include "Core/Orca/Profile.h"
+#include "Core/Rollback/DevicePause.h"
 #include "Core/System.h"
 
 #include "DiscIO/Blob.h"
@@ -1394,7 +1395,9 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
   dvd_offset = Common::AlignDown(dvd_offset, DVD_ECC_BLOCK_SIZE);
   const u64 first_block = dvd_offset;
 
-  if (Config::Get(Config::MAIN_FAST_DISC_SPEED))
+  // With DevicePause no seeks: which file a seek of several video fields falls on can turn on a
+  // fraction of a frame, which differs between machines after a match with rollbacks.
+  if (Config::Get(Config::MAIN_FAST_DISC_SPEED) || Rollback::DevicePause::Enabled())
   {
     // The SUDTR setting makes us act as if all reads are buffered
     buffer_start = std::numeric_limits<u64>::min();

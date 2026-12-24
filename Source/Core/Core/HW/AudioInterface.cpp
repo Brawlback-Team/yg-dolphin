@@ -144,6 +144,8 @@ void AudioInterfaceManager::Update(u64 userdata, s64 cycles_late)
 
   auto& core_timing = m_system.GetCoreTiming();
 
+  // Orca: the ticks go back at the end of a device pause (Core/Rollback/DevicePause.h).
+  m_last_cpu_time = std::min(m_last_cpu_time, core_timing.GetTicks());
   const u64 diff = core_timing.GetTicks() - m_last_cpu_time;
   if (diff > m_cpu_cycles_per_sample)
   {
@@ -288,9 +290,10 @@ void AudioInterfaceManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
 
   mmio->Register(base | AI_SAMPLE_COUNTER, MMIO::ComplexRead<u32>([](Core::System& system, u32) {
                    auto& ai = system.GetAudioInterface();
-                   const u64 cycles_streamed =
-                       ai.IsPlaying() ? (system.GetCoreTiming().GetTicks() - ai.m_last_cpu_time) :
-                                        ai.m_last_cpu_time;
+                   const u64 ticks = system.GetCoreTiming().GetTicks();
+                   const u64 cycles_streamed = ai.IsPlaying() ?
+                                                   (ticks - std::min(ticks, ai.m_last_cpu_time)) :
+                                                   ai.m_last_cpu_time;
                    return ai.m_sample_counter +
                           static_cast<u32>(cycles_streamed / ai.m_cpu_cycles_per_sample);
                  }),
