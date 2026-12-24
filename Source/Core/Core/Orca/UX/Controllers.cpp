@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
 
 #include <picojson.h>
@@ -400,6 +401,35 @@ GCPadStatus MapAdapterPort(const AdapterPort& port)
   pad.triggerRight = centred(pad.triggerRight, port.origin[5], 0);
   pad.isConnected = true;
   return pad;
+}
+
+Snapshot SnapshotFromAdapter(const GCAdapter::Report& report)
+{
+  Snapshot snapshot;
+  // One clock: the report's age is the snapshot's (ChooseLocalPad's `age_ms`).
+  snapshot.sent_at = snapshot.received_at = 1;
+  snapshot.owned = true;
+  for (size_t i = 0; i < report.origins.size(); ++i)
+  {
+    const auto wire = std::span(report.data)
+                          .subspan(GCAdapter::REPORT_HEADER_SIZE + GCAdapter::REPORT_PORT_SIZE * i,
+                                   GCAdapter::REPORT_PORT_SIZE);
+    AdapterPort port;
+    port.port = port.seat = static_cast<int>(i);
+    port.connected = (wire[0] & 0x30) != 0;
+    if (port.connected)
+    {
+      port.wireless = (wire[0] & 0x10) == 0;
+      port.buttons = static_cast<u16>(wire[1] | (wire[2] & 0x0F) << 8);
+      std::copy_n(wire.begin() + 3, port.axes.size(), port.axes.begin());
+      std::copy_n(wire.begin() + 7, port.triggers.size(), port.triggers.begin());
+      const GCAdapter::Origin& origin = report.origins[i];
+      port.origin = {origin.stick_x,    origin.stick_y,      origin.substick_x,
+                     origin.substick_y, origin.trigger_left, origin.trigger_right};
+    }
+    snapshot.ports.push_back(port);
+  }
+  return snapshot;
 }
 
 GCPadStatus MapStandardPad(const StandardPad& pad)

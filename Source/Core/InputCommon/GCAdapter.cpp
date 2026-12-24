@@ -11,6 +11,7 @@
 #define GCADAPTER_USE_ANDROID_IMPLEMENTATION true
 #endif
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <mutex>
@@ -104,7 +105,8 @@ enum class ControllerType : u8
 
 static std::array<u8, SerialInterface::MAX_SI_CHANNELS> s_controller_rumble;
 
-constexpr size_t CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE = 37;
+constexpr size_t CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE = REPORT_SIZE;
+static_assert(REPORT_PORTS == SerialInterface::MAX_SI_CHANNELS);
 #if GCADAPTER_USE_LIBUSB_IMPLEMENTATION
 constexpr size_t CONTROLLER_OUTPUT_INIT_PAYLOAD_SIZE = 1;
 #endif
@@ -121,6 +123,10 @@ struct PortState
 
 // Only access with s_mutex held!
 static std::array<PortState, SerialInterface::MAX_SI_CHANNELS> s_port_states;
+
+// The newest valid report, for LatestReport. Only access with s_read_mutex held!
+static std::array<u8, CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE> s_report;
+static std::optional<std::chrono::steady_clock::time_point> s_report_time;
 
 static std::array<u8, CONTROLLER_OUTPUT_RUMBLE_PAYLOAD_SIZE> s_controller_write_payload;
 static std::atomic<int> s_controller_write_payload_size{0};
@@ -168,6 +174,7 @@ static u64 s_last_init = 0;
 static std::optional<Config::ConfigChangedCallbackID> s_config_callback_id = std::nullopt;
 
 static std::atomic_bool s_is_adapter_wanted = false;
+static std::atomic_bool s_always_wanted = false;
 static std::array<std::atomic_bool, SerialInterface::MAX_SI_CHANNELS> s_config_rumble_enabled{};
 
 static std::atomic<double> s_adapter_poll_rate{};
@@ -518,7 +525,7 @@ static void StopScanThread()
 
 static void RefreshConfig()
 {
-  bool is_adapter_wanted = false;
+  bool is_adapter_wanted = s_always_wanted.load(std::memory_order_relaxed);
 
   for (int i = 0; i < SerialInterface::MAX_SI_CHANNELS; ++i)
   {
@@ -534,6 +541,11 @@ static void RefreshConfig()
     StartScanThread();
   else
     StopScanThread();
+}
+
+void SetAlwaysWanted(bool wanted)
+{
+  s_always_wanted.store(wanted, std::memory_order_relaxed);
 }
 
 void Init()
@@ -818,7 +830,11 @@ static void Reset()
 
   s_read_thread_has_init.Clear();
 
-  s_port_states.fill({});
+  {
+    std::lock_guard lk(s_read_mutex);
+    s_port_states.fill({});
+    s_report_time.reset();
+  }
 
 #if GCADAPTER_USE_LIBUSB_IMPLEMENTATION
   s_status = AdapterStatus::NotDetected;
@@ -943,10 +959,12 @@ void ProcessInputPayload(const u8* data, std::size_t size)
   else
   {
     std::lock_guard lk(s_read_mutex);
+    std::copy_n(data, s_report.size(), s_report.begin());
+    s_report_time = std::chrono::steady_clock::now();
 
     for (int chan = 0; chan != SerialInterface::MAX_SI_CHANNELS; ++chan)
     {
-      const u8* const channel_data = &data[1 + (9 * chan)];
+      const u8* const channel_data = &data[REPORT_HEADER_SIZE + REPORT_PORT_SIZE * chan];
 
       const auto type = IdentifyControllerType(channel_data[0]);
 
@@ -978,6 +996,25 @@ void ProcessInputPayload(const u8* data, std::size_t size)
       pad_state.status = pad;
     }
   }
+}
+
+std::optional<Report> LatestReport()
+{
+  std::lock_guard lk(s_read_mutex);
+  if (!s_report_time)
+    return std::nullopt;
+  Report report;
+  report.data = s_report;
+  report.age_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - *s_report_time)
+          .count();
+  for (size_t i = 0; i < s_port_states.size(); ++i)
+  {
+    const GCPadStatus& origin = s_port_states[i].origin;
+    report.origins[i] = {origin.stickX,    origin.stickY,      origin.substickX,
+                         origin.substickY, origin.triggerLeft, origin.triggerRight};
+  }
+  return report;
 }
 
 bool DeviceConnected(int chan)

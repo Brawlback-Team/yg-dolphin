@@ -700,8 +700,11 @@ TEST(OrcaSandbox, DirectLinksOfferOnlyCandidatesTheSandboxCanReach)
 
 TEST(OrcaSandbox, SessionsLeaveTheAdapterAndTheMacKeyboardToTheApp)
 {
-  EXPECT_FALSE(Sandbox::AdapterAllowed(true));
-  EXPECT_TRUE(Sandbox::AdapterAllowed(false));
+  EXPECT_FALSE(Sandbox::AdapterAllowed(true, true));
+  EXPECT_TRUE(Sandbox::AdapterAllowed(false, true));
+  // A session without the app has no helper to read the adapter.
+  EXPECT_TRUE(Sandbox::AdapterAllowed(true, false));
+  EXPECT_TRUE(Sandbox::AdapterAllowed(false, false));
 
   using Os = Sandbox::Os;
   // Only a Mac session on the stdio bridge, where the page sends the keyboard as a pad.

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "InputCommon/GCAdapter.h"
 #include "InputCommon/GCPadStatus.h"
 
 namespace picojson
@@ -100,6 +101,9 @@ struct LocalChoice
 // own input mapping instead of a stuck neutral pad. `age_ms` is measured on this machine's steady
 // clock, so staleness never compares two processes' wall clocks.
 std::optional<LocalChoice> ChooseLocalPad(const Snapshot& snapshot, double age_ms);
+// A report of Dolphin's own adapter (GCAdapter::LatestReport) as the app's snapshot, for a session
+// without the app. Ports are seats in order, so ChooseLocalPad takes the first connected one.
+Snapshot SnapshotFromAdapter(const GCAdapter::Report& report);
 constexpr int MAX_LOCAL = 2;
 // One seat uses the legacy chooser. Multiple seats use explicit assignments only; an empty
 // choice means connected neutral input, never fallback to another device or Dolphin's pad.
