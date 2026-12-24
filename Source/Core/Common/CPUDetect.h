@@ -30,6 +30,7 @@ struct CPUInfo
   bool bSSE4_2 = false;
   bool bLZCNT = false;
   bool bAVX = false;
+  bool bAVX2 = false;
   // AVX-512 Foundation, with the OS saving its state (ZMM and opmask registers).
   bool bAVX512F = false;
   bool bBMI1 = false;

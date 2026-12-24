@@ -25,6 +25,9 @@
 #endif
 #elif defined(_M_ARM_64)
 #include <arm_neon.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #endif
 
 #ifdef _WIN32
@@ -34,14 +37,17 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 #include "Common/CPUDetect.h"
 #include "Common/Logging/Log.h"
 #include "Core/Core.h"
 #include "Core/HW/Memmap.h"
 #include "Core/MemTools.h"
+#include "Core/Rollback/Granules.h"
 #include "Core/Rollback/Rollback.h"
-#include "Core/Rollback/UndoLog.h"
 #include "Core/System.h"
 
 namespace Rollback::Cow
@@ -51,7 +57,7 @@ namespace
 constexpr u32 MEM2_PHYSICAL = 0x10000000u;
 constexpr std::size_t MAX_VIEWS = 64;
 constexpr std::size_t MAX_PARTS = 9;  // 1 caller + up to 8 helper threads
-constexpr std::size_t GRANULE = UndoLog::GRANULE;
+constexpr std::size_t GRANULE = Granules::SIZE;
 static_assert(GRANULE == 64, "SIMD granule kernels assume 64-byte granules");
 // The widest single host store (AVX-512, arm64 DC ZVA).
 constexpr std::size_t MAX_ACCESS = 64;
@@ -82,12 +88,35 @@ bool GRANULE_SAVES = [] {
   return !(value && value[0] == '0');
 }();
 
+// CPUs this process may run on: its affinity mask where the OS has one, else all of them.
+int UsableCpus()
+{
+  int count = static_cast<int>(std::thread::hardware_concurrency());
+#if defined(_WIN32)
+  DWORD_PTR process_mask = 0;
+  DWORD_PTR system_mask = 0;
+  if (GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) && process_mask)
+    count = std::popcount(static_cast<u64>(process_mask));
+#elif defined(__linux__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (sched_getaffinity(0, sizeof(set), &set) == 0)
+    count = CPU_COUNT(&set);
+#endif
+  return count;
+}
+
 // Parallel fused shadow scan (YG_COW_DIFF_THREADS=<n>, 0-8): caller + n helpers.
+// Default: the CPU thread (which runs part 0 itself) and the GPU thread each need a CPU of their
+// own, and Dolphin's other threads (audio, input, the OS) about one more. A helper that has to
+// share a CPU with any of them spins against it and slows the frame instead (measured: 3 helpers
+// on a 2-CPU seat left no idle time). So helpers only take the usable CPUs past 4: none on 4 or
+// fewer, then one per extra CPU, at most 3.
 const int DIFF_THREADS = [] {
   const char* value = std::getenv("YG_COW_DIFF_THREADS");
   if (value && *value)
     return std::clamp(std::atoi(value), 0, 8);
-  return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 3, 0, 3);
+  return std::clamp(UsableCpus() - 4, 0, 3);
 }();
 // Below this many hot pages the hand-off costs more than it saves. Tests lower it.
 std::size_t s_min_parallel_pages = 128;
@@ -123,6 +152,8 @@ inline void CpuPause()
 {
 #if defined(_M_X86_64)
   _mm_pause();
+#elif defined(_M_ARM_64) && defined(_MSC_VER)
+  __yield();
 #elif defined(_M_ARM_64)
   asm volatile("yield" ::: "memory");
 #endif
@@ -131,22 +162,18 @@ inline void CpuPause()
 #if defined(_M_X86_64)
 bool HasAVX2()
 {
-  static const bool avx2 = [] {
-#if defined(__GNUC__) || defined(__clang__)
-    return __builtin_cpu_supports("avx2") != 0;
-#elif defined(_MSC_VER)
-    int info[4]{};
-    __cpuidex(info, 7, 0);
-    return cpu_info.bAVX && (info[1] & (1 << 5)) != 0;
-#else
-    return false;
-#endif
-  }();
-  return avx2;
+  return cpu_info.bAVX2;
 }
 #endif
 
 // ---- Low-latency atomic thread pool (brief spin, then C++20 atomic::wait) ----
+
+// How many CpuPause() calls an idle helper makes before it sleeps in atomic::wait. A pause takes
+// about 10 to 150 cycles depending on the core, so this is a few to roughly a hundred
+// microseconds: long enough to catch the next job of the same save or load (a save's diff right
+// after a load's sync) without a kernel wake-up, short enough that a helper between frames
+// sleeps and costs nothing.
+constexpr int SPINS_BEFORE_WAIT = 1500;
 
 class DiffPool
 {
@@ -184,7 +211,7 @@ private:
       int spins = 0;
       while (m_generation.load(std::memory_order_acquire) == seen)
       {
-        if (++spins < 1500)
+        if (++spins < SPINS_BEFORE_WAIT)
         {
           CpuPause();
           continue;
@@ -272,7 +299,7 @@ struct DeltaHeader
 {
   u32 page;
   u32 offset;
-  UndoLog::Granules mask;
+  Granules mask;
 };
 
 struct PartSlice
@@ -290,7 +317,9 @@ struct PartSlice
 struct FaultEntry
 {
   u32 page;
-  u8* data;  // page_size bytes from Tracker::fault_free (signal-safe, no malloc in HandleFault)
+  // page_size bytes from Tracker::fault_free. Each snapshot refills that list, so a fault rarely
+  // allocates; it still does when more pages than RESERVE_PAGES fault before the next snapshot.
+  u8* data;
 };
 
 // One snapshot's undo log. Recycled across snapshots via Tracker::free_logs (zero per-frame heap
@@ -303,6 +332,9 @@ struct SnapLog
   std::array<PartSlice, MAX_PARTS> parts;
   u32 active_parts = 0;
   std::vector<std::unique_ptr<SnapLog>> merged_after;
+  // Set while this is the newest snapshot's log and the newest snapshot dropped into it (the last
+  // of merged_after) still takes new entries (OpenLog).
+  bool tail_open = false;
 
   void Reset(u64 new_id)
   {
@@ -312,6 +344,7 @@ struct SnapLog
       parts[i].Reset();
     active_parts = 0;
     merged_after.clear();
+    tail_open = false;
   }
 };
 
@@ -331,7 +364,7 @@ struct HotPage
   u32 physical;
   u8 heat;
   u8 full_granules;  // 1 if every byte of the page is tracked
-  u16 has_partial;   // 1 if any granule in the page has a partial byte mask
+  bool has_partial;  // if any granule in the page has a partial byte mask
 };
 
 // Precomputed 64-byte mask for one partial granule (0xFF = tracked byte, 0x00 = untracked byte).
@@ -377,7 +410,7 @@ struct Tracker
   std::size_t page_size = 0;
   std::size_t page_count = 0;
   std::size_t granules_per_page = 0;
-  UndoLog::Granules all_granules{};
+  Granules all_granules{};
   std::vector<Area> areas;
   std::vector<std::size_t> area_first_page;
   std::vector<ViewInfo> views;
@@ -409,14 +442,16 @@ struct Tracker
   std::vector<u32> report_pages;
   std::vector<u32> report_slot;
   std::vector<u8> report_targets;
-  bool dirty_since_snapshot = true;
+  std::vector<u8> dirty_scratch;
+  // Atomic: PrepareHostWrite's CPU-thread fast path sets it without the lock.
+  std::atomic<bool> dirty_since_snapshot{true};
 
   // Gameplay-only region filter (SetTrackedRegions): flat mask tables, zero unordered_map.
   bool region_filtered = false;
   std::vector<u8> page_tracked;
   std::vector<u8> page_full_granules;
   std::vector<u8> page_partial;
-  std::vector<UndoLog::Granules> page_granules;
+  std::vector<Granules> page_granules;
   std::vector<u32> page_partial_begin;
   std::vector<u32> page_partial_end;
   std::vector<PartialGranule> partial_granules;
@@ -825,10 +860,10 @@ void SyncBlock4K_NEON(u8* __restrict live, const u8* __restrict shadow)
 }
 #endif
 
-UndoLog::Granules FusedDiffFullPage(const u8* live, u8* shadow, std::size_t page_size, u8* out,
+Granules FusedDiffFullPage(const u8* live, u8* shadow, std::size_t page_size, u8* out,
                                     std::size_t* out_bytes)
 {
-  UndoLog::Granules mask;
+  Granules mask;
   std::size_t total_written = 0;
   const std::size_t blocks = page_size / 4096;
   if (blocks > 0 && page_size % 4096 == 0)
@@ -887,10 +922,10 @@ UndoLog::Granules FusedDiffFullPage(const u8* live, u8* shadow, std::size_t page
   return mask;
 }
 
-UndoLog::Granules FusedDiffFilteredPage(const Tracker& t, const HotPage& hp, u8* out,
+Granules FusedDiffFilteredPage(const Tracker& t, const HotPage& hp, u8* out,
                                         std::size_t* out_bytes)
 {
-  UndoLog::Granules mask;
+  Granules mask;
   std::size_t written = 0;
   const u8* const live = hp.live;
   u8* const shadow = hp.shadow;
@@ -1057,15 +1092,37 @@ const u8* NewestFaultPreImage(const Tracker& t, std::size_t page)
   return LoggedWholeInNewest(t, page) ? t.fault_recorded_ptr[page] : nullptr;
 }
 
+// The log new entries go to (needs a log). Normally the newest snapshot's. After the newest
+// snapshot was dropped into it, the dropped log instead: what is saved from then on is of a later
+// moment than the newest snapshot's own entries, and Restore applies merged_after before them.
+SnapLog& OpenLog(Tracker& t)
+{
+  SnapLog* log = t.logs.back().get();
+  while (log->tail_open)
+    log = log->merged_after.back().get();
+  return *log;
+}
+
+// A new snapshot is about to be taken: the newest log and any open tail under it take no more.
+void CloseOpenLog(Tracker& t)
+{
+  if (t.logs.empty())
+    return;
+  for (SnapLog* log = t.logs.back().get(); log->tail_open;)
+  {
+    log->tail_open = false;
+    log = log->merged_after.back().get();
+  }
+}
+
 bool RecordWholePageInNewest(Tracker& t, std::size_t page, const u8* contents)
 {
   if (t.logs.empty() || LoggedWholeInNewest(t, page))
     return false;
   u8* const buf = TakeFaultBuffer(t);
   std::memcpy(buf, contents, t.page_size);
-  SnapLog& newest = *t.logs.back();
-  newest.fault_entries.push_back(FaultEntry{static_cast<u32>(page), buf});
-  t.fault_recorded_in[page] = newest.id;
+  OpenLog(t).fault_entries.push_back(FaultEntry{static_cast<u32>(page), buf});
+  t.fault_recorded_in[page] = t.logs.back()->id;
   t.fault_recorded_ptr[page] = buf;
   return true;
 }
@@ -1094,6 +1151,31 @@ void ClearFaultRecordedMarks(Tracker& t, const SnapLog& log)
   }
   for (const auto& sub : log.merged_after)
     ClearFaultRecordedMarks(t, *sub);
+}
+
+// Forgets the snapshot whose log `it` is (Drop, and a drop that waited for a worker checksum).
+void DropLog(Tracker& t, std::deque<std::unique_ptr<SnapLog>>::iterator it)
+{
+  if (it == t.logs.begin())
+  {
+    // O(1) FIFO ring eviction: recycle the oldest SnapLog without touching anything else.
+    if (t.logs.size() == 1)
+      ClearFaultRecordedMarks(t, **it);
+    RecycleLog(t, std::move(*it));
+    t.logs.pop_front();
+    return;
+  }
+  // Non-oldest drop: O(1) attach onto the older SnapLog's `merged_after` chain.
+  const bool was_newest = std::next(it) == t.logs.end();
+  SnapLog& older = **std::prev(it);
+  older.merged_after.push_back(std::move(*it));
+  t.logs.erase(it);
+  if (was_newest)
+  {
+    // The dropped log keeps taking entries until the next snapshot (OpenLog).
+    older.tail_open = true;
+    MarkFaultEntriesRecordedIn(t, older, older.id);
+  }
 }
 
 // Visits every entry in `log` in strict reverse chronological order (newest -> oldest).
@@ -1241,10 +1323,13 @@ void FinalizeHotPages(Tracker& t, bool update_heat)
     return;
   if (t.logs.empty())
   {
-    // No snapshot log open yet: just sync shadows if needed.
+    // Every snapshot was dropped, so there is no log for the old bytes; the shadows must still
+    // catch up with RAM, or the next log would get bytes older than its snapshot.
+    for (const HotPage& hp : t.hot_pages)
+      std::memcpy(hp.shadow, hp.live, t.page_size);
     return;
   }
-  SnapLog& newest = *t.logs.back();
+  SnapLog& newest = OpenLog(t);
   const std::size_t n = t.hot_pages.size();
   const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
   const std::size_t parts =
@@ -1266,7 +1351,7 @@ void FinalizeHotPages(Tracker& t, bool update_heat)
       HotPage& hp = t.hot_pages[i];
       u8* const dst = slice.payload.EnsureTail(page_size);
       std::size_t written = 0;
-      const UndoLog::Granules mask =
+      const Granules mask =
           hp.full_granules ? FusedDiffFullPage(hp.live, hp.shadow, page_size, dst, &written) :
                              FusedDiffFilteredPage(t, hp, dst, &written);
       if (written > 0)
@@ -1373,7 +1458,7 @@ void PromoteOpenPages(Tracker& t)
     std::memcpy(shad, live, t.page_size);
     t.shadow[page] = shad;
     const u8 full = (!t.region_filtered || t.page_full_granules[page]) ? 1 : 0;
-    const u16 partial = (t.region_filtered && t.page_partial[page]) ? 1 : 0;
+    const bool partial = t.region_filtered && t.page_partial[page];
     t.hot_pages.push_back(
         HotPage{live, shad, page, PhysicalOf(t, page), t.heat[page], full, partial});
     ++t.counters.pages_copied;
@@ -1404,7 +1489,7 @@ void PagesAt(const Tracker& t, u64 id, std::size_t first, std::size_t end,
   {
     u32 page;
     bool whole;
-    UndoLog::Granules mask;
+    Granules mask;
     const u8* data;
   };
   std::vector<Op> ops;
@@ -1423,7 +1508,7 @@ void PagesAt(const Tracker& t, u64 id, std::size_t first, std::size_t end,
             slot[page - first] = built++;
           ops.push_back(Op{page, true, {}, data});
         },
-        [&](u32 page, const UndoLog::Granules& mask, const u8* packed) {
+        [&](u32 page, const Granules& mask, const u8* packed) {
           if (page < first || page >= end)
             return;
           if (slot[page - first] == SIZE_MAX)
@@ -1480,7 +1565,7 @@ void ApplyWholePreImage(const Tracker& t, u32 page, u8* dst, const u8* src)
 }
 
 // Applies packed granules `mask` from `packed` to `dst` (and optionally `dst2`) respecting masks.
-void ApplyPackedDelta(const Tracker& t, u32 page, const UndoLog::Granules& mask, const u8* packed,
+void ApplyPackedDelta(const Tracker& t, u32 page, const Granules& mask, const u8* packed,
                       u8* dst, u8* dst2)
 {
   const std::size_t step = std::min(GRANULE, t.page_size);
@@ -1572,6 +1657,7 @@ void ResetLocked(Tracker& t)
   t.report_pages.clear();
   t.report_slot.clear();
   t.report_targets.clear();
+  t.dirty_scratch.clear();
   t.dirty_since_snapshot = true;
   t.region_filtered = false;
   t.page_tracked.clear();
@@ -1613,7 +1699,7 @@ bool Arm(const void* owner, const std::vector<Area>& areas, const std::vector<Vi
   }
   t.page_count = pages;
   t.granules_per_page = std::max<std::size_t>(1, t.page_size / GRANULE);
-  t.all_granules = UndoLog::Granules::First(t.granules_per_page);
+  t.all_granules = Granules::First(t.granules_per_page);
   t.areas = areas;
   if (!BuildViews(t, views, &t.views))
   {
@@ -1730,7 +1816,7 @@ bool SetTrackedRegions(const void* owner, const std::vector<PhysRange>& include)
   t.page_tracked.assign(pages, 0);
   t.page_full_granules.assign(pages, 0);
   t.page_partial.assign(pages, 0);
-  t.page_granules.assign(pages, UndoLog::Granules{});
+  t.page_granules.assign(pages, Granules{});
   t.page_partial_begin.assign(pages, 0);
   t.page_partial_end.assign(pages, 0);
 
@@ -1841,6 +1927,7 @@ u64 Snapshot()
   ReserveFaultBuffers(t, t.open_unshadowed.size() + RESERVE_PAGES);
   FinalizeHotPages(t, true);
   SettleAndReprotect(t, true);
+  CloseOpenLog(t);
   const u64 id = t.next_id++;
   t.logs.push_back(TakeLog(t, id));
   PromoteOpenPages(t);
@@ -1856,7 +1943,7 @@ bool Has(u64 id)
 }
 
 bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& alongside,
-             const ReportPageFilter& report_page, bool live_unchanged_since_snapshot)
+             const ReportPageFilter& report_page, u64 live_unchanged_since)
 {
   Tracker& t = T();
   std::lock_guard lock(t.lock);
@@ -1869,61 +1956,103 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
   }
 
   const std::size_t start_idx = static_cast<std::size_t>(first_it - t.logs.begin());
-  const bool live_clean =
-      live_unchanged_since_snapshot && !t.dirty_since_snapshot && t.open_unshadowed.empty();
-  const bool has_changed = static_cast<bool>(changed);
+  const bool live_clean = live_unchanged_since != 0 && live_unchanged_since == t.logs.back()->id &&
+                          !t.dirty_since_snapshot && t.open_unshadowed.empty();
   bool alongside_ran = false;
 
-  if (!has_changed)
+  // Pages excluded by `report_page` take the zero-callback fast path; pages that
+  // need reporting have their target image built in `report_targets` so `changed` is called once
+  // per differing granule right before `live` is overwritten.
+  if (++t.report_gen == 0)
   {
-    // Fastest path (e.g. gameplay-only mode): zero per-granule callback overhead.
-    if (live_clean)
+    std::fill(t.report_mark.begin(), t.report_mark.end(), 0);
+    t.report_gen = 1;
+  }
+  const u32 mark = t.report_gen;
+  t.report_pages.clear();
+
+  const auto want_report = [&](u32 page) -> bool {
+    return !report_page || report_page(PhysicalOf(t, page));
+  };
+
+  const auto ensure_reported = [&](u32 page) -> u8* {
+    if (t.report_mark[page] != mark)
     {
-      for (std::size_t li = t.logs.size(); li-- > start_idx;)
-      {
-        ForEachLogEntryReverse(
-            *t.logs[li],
-            [&](u32 page, const u8* data) {
-              if (t.region_filtered && !t.page_tracked[page])
-                return;
-              u8* const live = AliasOf(t, page);
-              ApplyWholePreImage(t, page, live, data);
-              if (u8* const shad = t.shadow[page])
-                ApplyWholePreImage(t, page, shad, data);
-            },
-            [&](u32 page, const UndoLog::Granules& mask, const u8* packed) {
-              if (t.region_filtered && !t.page_tracked[page])
-                return;
-              ApplyPackedDelta(t, page, mask, packed, AliasOf(t, page), t.shadow[page]);
-            });
-      }
+      t.report_mark[page] = mark;
+      const std::size_t slot = t.report_pages.size();
+      t.report_slot[page] = static_cast<u32>(slot);
+      t.report_pages.push_back(page);
+      const std::size_t off = slot * t.page_size;
+      if (t.report_targets.size() < off + t.page_size)
+        t.report_targets.resize(off + t.page_size);
+      std::memcpy(t.report_targets.data() + off, BaseOf(t, page), t.page_size);
     }
-    else
+    return t.report_targets.data() + static_cast<std::size_t>(t.report_slot[page]) * t.page_size;
+  };
+
+  // Pass 1: Walk logs newest -> id. Non-reported pages apply directly; reported pages apply into
+  // `report_targets`.
+  for (std::size_t li = t.logs.size(); li-- > start_idx;)
+  {
+    ForEachLogEntryReverse(
+        *t.logs[li],
+        [&](u32 page, const u8* data) {
+          if (t.region_filtered && !t.page_tracked[page])
+            return;
+          ++t.counters.pages_put_back;
+          if (want_report(page))
+          {
+            u8* const target = ensure_reported(page);
+            ApplyWholePreImage(t, page, target, data);
+          }
+          else if (live_clean)
+          {
+            ApplyWholePreImage(t, page, AliasOf(t, page), data);
+            if (u8* const shad = t.shadow[page])
+              ApplyWholePreImage(t, page, shad, data);
+          }
+          else
+          {
+            u8* const dst = t.shadow[page] ? t.shadow[page] : AliasOf(t, page);
+            ApplyWholePreImage(t, page, dst, data);
+          }
+        },
+        [&](u32 page, const Granules& mask, const u8* packed) {
+          if (t.region_filtered && !t.page_tracked[page])
+            return;
+          ++t.counters.pages_put_back;
+          if (want_report(page))
+          {
+            u8* const target = ensure_reported(page);
+            ApplyPackedDelta(t, page, mask, packed, target, nullptr);
+          }
+          else if (live_clean)
+          {
+            ApplyPackedDelta(t, page, mask, packed, AliasOf(t, page), t.shadow[page]);
+          }
+          else
+          {
+            u8* const dst = t.shadow[page] ? t.shadow[page] : AliasOf(t, page);
+            ApplyPackedDelta(t, page, mask, packed, dst, nullptr);
+          }
+        });
+  }
+
+  // Pass 2: For dirty loads, sync non-reported hot pages in parallel and detect reported hot
+  // pages whose live bytes moved since the newest snapshot.
+  if (!live_clean && !t.hot_pages.empty())
+  {
+    const std::size_t n = t.hot_pages.size();
+    if (report_page)
     {
-      // Rewind shadow (for hot pages) and live (for unshadowed faulted pages), then sync shadows.
-      for (std::size_t li = t.logs.size(); li-- > start_idx;)
-      {
-        ForEachLogEntryReverse(
-            *t.logs[li],
-            [&](u32 page, const u8* data) {
-              if (t.region_filtered && !t.page_tracked[page])
-                return;
-              u8* const dst = t.shadow[page] ? t.shadow[page] : AliasOf(t, page);
-              ApplyWholePreImage(t, page, dst, data);
-            },
-            [&](u32 page, const UndoLog::Granules& mask, const u8* packed) {
-              if (t.region_filtered && !t.page_tracked[page])
-                return;
-              u8* const dst = t.shadow[page] ? t.shadow[page] : AliasOf(t, page);
-              ApplyPackedDelta(t, page, mask, packed, dst, nullptr);
-            });
-      }
-      const std::size_t n = t.hot_pages.size();
+      // Fast filtered path: almost all hot pages are non-reported, so sync them in parallel.
       const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
-      const auto sync_range = [&](std::size_t lo, std::size_t hi) {
+      const auto sync_non_reported = [&](std::size_t lo, std::size_t hi) {
         for (std::size_t i = lo; i < hi; ++i)
         {
           const HotPage& hp = t.hot_pages[i];
+          if (report_page(hp.physical))
+            continue;
           if (hp.full_granules)
             SyncShadowToLiveFullPage(hp.live, hp.shadow, t.page_size);
           else
@@ -1938,228 +2067,111 @@ bool Restore(u64 id, const ChangedBlock& changed, const std::function<void()>& a
           const std::size_t p = static_cast<std::size_t>(part);
           if (alongside && p == parts - 1)
             alongside();
-          sync_range(n * p / parts, n * (p + 1) / parts);
+          sync_non_reported(n * p / parts, n * (p + 1) / parts);
         });
         alongside_ran = true;
       }
       else
       {
-        sync_range(0, n);
+        sync_non_reported(0, n);
       }
-      t.counters.pages_diffed += n;
-    }
-  }
-  else
-  {
-    // Reported path: pages excluded by `report_page` take the zero-callback fast path; pages that
-    // need reporting have their target image built in `report_targets` so `changed` is called once
-    // per differing granule right before `live` is overwritten.
-    if (++t.report_gen == 0)
-    {
-      std::fill(t.report_mark.begin(), t.report_mark.end(), 0);
-      t.report_gen = 1;
-    }
-    const u32 mark = t.report_gen;
-    t.report_pages.clear();
-
-    const auto want_report = [&](u32 page) -> bool {
-      return !report_page || report_page(PhysicalOf(t, page));
-    };
-
-    const auto ensure_reported = [&](u32 page) -> u8* {
-      if (t.report_mark[page] != mark)
+      for (const HotPage& hp : t.hot_pages)
       {
-        t.report_mark[page] = mark;
-        const std::size_t slot = t.report_pages.size();
-        t.report_slot[page] = static_cast<u32>(slot);
-        t.report_pages.push_back(page);
-        const std::size_t off = slot * t.page_size;
-        if (t.report_targets.size() < off + t.page_size)
-          t.report_targets.resize(off + t.page_size);
-        std::memcpy(t.report_targets.data() + off, BaseOf(t, page), t.page_size);
+        if (t.report_mark[hp.page] == mark || !report_page(hp.physical))
+          continue;
+        if (std::memcmp(hp.live, hp.shadow, t.page_size) != 0)
+          ensure_reported(hp.page);
       }
-      return t.report_targets.data() + static_cast<std::size_t>(t.report_slot[page]) * t.page_size;
-    };
-
-    // Pass 1: Walk logs newest -> id. Non-reported pages apply directly; reported pages apply into
-    // `report_targets`.
-    for (std::size_t li = t.logs.size(); li-- > start_idx;)
-    {
-      ForEachLogEntryReverse(
-          *t.logs[li],
-          [&](u32 page, const u8* data) {
-            if (t.region_filtered && !t.page_tracked[page])
-              return;
-            if (want_report(page))
-            {
-              u8* const target = ensure_reported(page);
-              ApplyWholePreImage(t, page, target, data);
-            }
-            else if (live_clean)
-            {
-              ApplyWholePreImage(t, page, AliasOf(t, page), data);
-              if (u8* const shad = t.shadow[page])
-                ApplyWholePreImage(t, page, shad, data);
-            }
-            else
-            {
-              u8* const dst = t.shadow[page] ? t.shadow[page] : AliasOf(t, page);
-              ApplyWholePreImage(t, page, dst, data);
-            }
-          },
-          [&](u32 page, const UndoLog::Granules& mask, const u8* packed) {
-            if (t.region_filtered && !t.page_tracked[page])
-              return;
-            if (want_report(page))
-            {
-              u8* const target = ensure_reported(page);
-              ApplyPackedDelta(t, page, mask, packed, target, nullptr);
-            }
-            else if (live_clean)
-            {
-              ApplyPackedDelta(t, page, mask, packed, AliasOf(t, page), t.shadow[page]);
-            }
-            else
-            {
-              u8* const dst = t.shadow[page] ? t.shadow[page] : AliasOf(t, page);
-              ApplyPackedDelta(t, page, mask, packed, dst, nullptr);
-            }
-          });
     }
-
-    // Pass 2: For dirty loads, sync non-reported hot pages in parallel and detect reported hot
-    // pages whose live bytes moved since the newest snapshot.
-    if (!live_clean && !t.hot_pages.empty())
+    else
     {
-      const std::size_t n = t.hot_pages.size();
-      if (report_page)
-      {
-        // Fast filtered path: almost all hot pages are non-reported, so sync them in parallel.
-        const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
-        const auto sync_non_reported = [&](std::size_t lo, std::size_t hi) {
-          for (std::size_t i = lo; i < hi; ++i)
-          {
-            const HotPage& hp = t.hot_pages[i];
-            if (report_page(hp.physical))
-              continue;
-            if (hp.full_granules)
-              SyncShadowToLiveFullPage(hp.live, hp.shadow, t.page_size);
-            else
-              SyncShadowToLiveFilteredPage(t, hp);
-          }
-        };
-        if (parallel)
+      // Every changed granule is reported (no report_page filter, e.g. when compiled code may
+      // not be kept): check every shadowed page not already in report_pages.
+      std::vector<u8>& dirty = t.dirty_scratch;
+      dirty.assign(n, 0);
+      const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
+      const auto scan_range = [&](std::size_t lo, std::size_t hi) {
+        for (std::size_t i = lo; i < hi; ++i)
         {
-          DiffPool& pool = Pool();
-          const std::size_t parts = static_cast<std::size_t>(pool.Parts());
-          pool.RunParts([&](int part) {
-            const std::size_t p = static_cast<std::size_t>(part);
-            if (alongside && p == parts - 1)
-              alongside();
-            sync_non_reported(n * p / parts, n * (p + 1) / parts);
-          });
-          alongside_ran = true;
-        }
-        else
-        {
-          sync_non_reported(0, n);
-        }
-        for (const HotPage& hp : t.hot_pages)
-        {
-          if (t.report_mark[hp.page] == mark || !report_page(hp.physical))
+          const HotPage& hp = t.hot_pages[i];
+          if (t.report_mark[hp.page] == mark)
             continue;
           if (std::memcmp(hp.live, hp.shadow, t.page_size) != 0)
-            ensure_reported(hp.page);
-        }
-      }
-      else
-      {
-        // Unfiltered callback (e.g., CowTest): check every shadowed page not already in report_pages.
-        std::vector<u8> dirty(n, 0);
-        const bool parallel = DIFF_THREADS > 0 && n >= s_min_parallel_pages;
-        const auto scan_range = [&](std::size_t lo, std::size_t hi) {
-          for (std::size_t i = lo; i < hi; ++i)
-          {
-            const HotPage& hp = t.hot_pages[i];
-            if (t.report_mark[hp.page] == mark)
-              continue;
-            if (std::memcmp(hp.live, hp.shadow, t.page_size) != 0)
-              dirty[i] = 1;
-          }
-        };
-        if (parallel)
-        {
-          DiffPool& pool = Pool();
-          const std::size_t parts = static_cast<std::size_t>(pool.Parts());
-          pool.RunParts([&](int part) {
-            const std::size_t p = static_cast<std::size_t>(part);
-            if (alongside && p == parts - 1)
-              alongside();
-            scan_range(n * p / parts, n * (p + 1) / parts);
-          });
-          alongside_ran = true;
-        }
-        else
-        {
-          scan_range(0, n);
-        }
-        for (std::size_t i = 0; i < n; ++i)
-        {
-          if (dirty[i])
-            ensure_reported(t.hot_pages[i].page);
-        }
-      }
-      t.counters.pages_diffed += n;
-    }
-
-    // Pass 3: Report differing granules on reported pages just before overwriting live & shadow.
-    const std::size_t step = std::min(GRANULE, t.page_size);
-    for (std::size_t idx = 0; idx < t.report_pages.size(); ++idx)
-    {
-      const u32 page = t.report_pages[idx];
-      u8* const live = AliasOf(t, page);
-      u8* const shad = t.shadow[page];
-      u8* const target = t.report_targets.data() + idx * t.page_size;
-      const u32 physical = PhysicalOf(t, page);
-      const bool full = !t.region_filtered || t.page_full_granules[page];
-      const auto emit_granule = [&](std::size_t g) {
-        const std::size_t off = g * step;
-        const u8* const pmask = full ? nullptr : PartialMaskOf(t, page, g);
-        if (!pmask)
-        {
-          if (step == 64 ? GranuleDiffers64(live + off, target + off, nullptr) :
-                           std::memcmp(live + off, target + off, step) != 0)
-          {
-            changed(physical + static_cast<u32>(off), static_cast<u32>(step), live + off,
-                    target + off);
-            std::memcpy(live + off, target + off, step);
-          }
-          if (shad)
-            std::memcpy(shad + off, target + off, step);
-        }
-        else
-        {
-          if (GranuleDiffers64(live + off, target + off, pmask))
-          {
-            alignas(64) u8 merged[64];
-            std::memcpy(merged, live + off, 64);
-            ApplyMasked64(merged, target + off, pmask);
-            changed(physical + static_cast<u32>(off), 64, live + off, merged);
-            std::memcpy(live + off, merged, 64);
-          }
-          if (shad)
-            ApplyMasked64(shad + off, target + off, pmask);
+            dirty[i] = 1;
         }
       };
-      if (full)
+      if (parallel)
       {
-        for (std::size_t g = 0; g < t.granules_per_page; ++g)
-          emit_granule(g);
+        DiffPool& pool = Pool();
+        const std::size_t parts = static_cast<std::size_t>(pool.Parts());
+        pool.RunParts([&](int part) {
+          const std::size_t p = static_cast<std::size_t>(part);
+          if (alongside && p == parts - 1)
+            alongside();
+          scan_range(n * p / parts, n * (p + 1) / parts);
+        });
+        alongside_ran = true;
       }
       else
       {
-        t.page_granules[page].ForEach(emit_granule);
+        scan_range(0, n);
       }
+      for (std::size_t i = 0; i < n; ++i)
+      {
+        if (dirty[i])
+          ensure_reported(t.hot_pages[i].page);
+      }
+    }
+    t.counters.pages_diffed += n;
+  }
+
+  // Pass 3: Report differing granules on reported pages just before overwriting live & shadow.
+  const std::size_t step = std::min(GRANULE, t.page_size);
+  for (std::size_t idx = 0; idx < t.report_pages.size(); ++idx)
+  {
+    const u32 page = t.report_pages[idx];
+    u8* const live = AliasOf(t, page);
+    u8* const shad = t.shadow[page];
+    u8* const target = t.report_targets.data() + idx * t.page_size;
+    const u32 physical = PhysicalOf(t, page);
+    const bool full = !t.region_filtered || t.page_full_granules[page];
+    const auto emit_granule = [&](std::size_t g) {
+      const std::size_t off = g * step;
+      const u8* const pmask = full ? nullptr : PartialMaskOf(t, page, g);
+      if (!pmask)
+      {
+        if (step == 64 ? GranuleDiffers64(live + off, target + off, nullptr) :
+                         std::memcmp(live + off, target + off, step) != 0)
+        {
+          changed(physical + static_cast<u32>(off), static_cast<u32>(step), live + off,
+                  target + off);
+          std::memcpy(live + off, target + off, step);
+        }
+        if (shad)
+          std::memcpy(shad + off, target + off, step);
+      }
+      else
+      {
+        if (GranuleDiffers64(live + off, target + off, pmask))
+        {
+          alignas(64) u8 merged[64];
+          std::memcpy(merged, live + off, 64);
+          ApplyMasked64(merged, target + off, pmask);
+          changed(physical + static_cast<u32>(off), 64, live + off, merged);
+          std::memcpy(live + off, merged, 64);
+        }
+        if (shad)
+          ApplyMasked64(shad + off, target + off, pmask);
+      }
+    };
+    if (full)
+    {
+      for (std::size_t g = 0; g < t.granules_per_page; ++g)
+        emit_granule(g);
+    }
+    else
+    {
+      t.page_granules[page].ForEach(emit_granule);
     }
   }
 
@@ -2199,24 +2211,8 @@ void Drop(u64 id)
     return;
   }
   const auto it = FindLog(t, id);
-  if (it == t.logs.end())
-    return;
-  if (it == t.logs.begin())
-  {
-    // O(1) FIFO ring eviction: recycle the oldest SnapLog without touching anything else.
-    if (t.logs.size() == 1)
-      ClearFaultRecordedMarks(t, **it);
-    RecycleLog(t, std::move(*it));
-    t.logs.pop_front();
-    return;
-  }
-  // Non-oldest drop: O(1) attach onto the older SnapLog's `merged_after` chain.
-  const bool was_newest = std::next(it) == t.logs.end();
-  auto older = std::prev(it);
-  (*older)->merged_after.push_back(std::move(*it));
-  t.logs.erase(it);
-  if (was_newest)
-    MarkFaultEntriesRecordedIn(t, **older, (*older)->id);
+  if (it != t.logs.end())
+    DropLog(t, it);
 }
 
 std::optional<u64> Checksum(u64 id, std::vector<u16>* blocks)
@@ -2356,25 +2352,7 @@ void ChecksumWorker(u64 id)
   t.lock.LockBehindOthers();
   std::lock_guard lock(t.lock, std::adopt_lock);
   if (t.job_drop_pending && t.owner && HasLog(t, id))
-  {
-    const auto it = FindLog(t, id);
-    if (it == t.logs.begin())
-    {
-      if (t.logs.size() == 1)
-        ClearFaultRecordedMarks(t, **it);
-      RecycleLog(t, std::move(*it));
-      t.logs.pop_front();
-    }
-    else
-    {
-      const bool was_newest = std::next(it) == t.logs.end();
-      auto older = std::prev(it);
-      (*older)->merged_after.push_back(std::move(*it));
-      t.logs.erase(it);
-      if (was_newest)
-        MarkFaultEntriesRecordedIn(t, **older, (*older)->id);
-    }
-  }
+    DropLog(t, FindLog(t, id));
   t.job_id = 0;
   t.job_drop_pending = false;
   t.done_id = id;
@@ -2563,6 +2541,9 @@ void PrepareHostWrite(const void* ptr, std::size_t size)
     const std::size_t last = static_cast<std::size_t>(end - 1 - view.base) / t.page_size;
     for (std::size_t page = first; page <= last; ++page)
       OpenPage(t, v, view.first_page + page);
+    // Also when every page was open already (OpenPage then returns early): the write may land in
+    // a hot page, which only a scan would see.
+    t.dirty_since_snapshot = true;
     return;
   }
 }

@@ -678,11 +678,14 @@ the live build.
     with no added delay and at 60 and 120 ms with 8 ms jitter, on recorded matches the change was
     not tuned on, with every checksum matching.
   - *Granule saves.* A hot page keeps a shadow of what it held at the newest snapshot; each snapshot
-    logs only the 64-byte granules that changed instead of copying the page. `YG_COW_GRANULES=0`
-    copies whole pages.
+    logs only the 64-byte granules that changed instead of copying the page. Compare, log and shadow
+    update are one pass with the widest SIMD the CPU has, into memory that is used again for the next
+    snapshot. `YG_COW_GRANULES=0` copies whole pages.
+  - *Restores that look less.* A load straight after a save skips the pages that cannot have changed,
+    and only a page that holds compiled code is compared for the JIT.
   - *Parallel shadow compares.* A snapshot's compares of hot pages against their shadows run on the
-    caller and up to 3 helper threads (the hardware threads minus three, at most 3), and the
-    caller logs the changed granules alone in page order, so the log is the same as on one thread.
+    caller and up to 3 helper threads (one for each CPU this process may use past the fourth), each
+    into its own part of the log, so a restore gives the same bytes as on one thread.
     On the pc4 rig (60 ms with 8 ms jitter) the compares drop from about 1.3 to 0.9 ms a save and
     the slowest save from 35-40 to 21-22 ms. `YG_COW_DIFF_THREADS=<n>` sets the helpers (0-8);
     `YG_COW_DIFF_THREADS=0` compares on one thread.
