@@ -1,0 +1,84 @@
+# Builds the unit tests on Windows and runs them, for every pull request and every push to main.
+# Tests that need a Brawl disc, a live server or Tools/orca/room-fix-tests.py skip themselves here.
+name: Unit tests
+
+on:
+  pull_request:
+  push:
+    branches: [main] # also fills the compiler cache that new pull requests start from
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025 # Visual Studio 2026
+    timeout-minutes: 90
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - name: Keep LF line endings (some tests hash files)
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Submodules (all but Qt and FFmpeg-bin, which the tests don't use)
+        run: >-
+          git
+          -c submodule.Externals/Qt.update=none
+          -c submodule.Externals/FFmpeg-bin.update=none
+          submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Get the compiler cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-windows-x64-${{ github.sha }}
+          restore-keys: sccache-windows-x64-
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+
+      # sccache can't cache precompiled headers or separate debug info files.
+      - name: Configure
+        run: >-
+          cmake --preset ninja-release-x64
+          -DENABLE_QT=OFF
+          -DENCODE_FRAMEDUMPS=OFF
+          -DCMAKE_C_COMPILER=cl
+          -DCMAKE_CXX_COMPILER=cl
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+
+      - name: Build the tests
+        run: cmake --build --preset ninja-build-release-x64 --target tests
+
+      # Before the tests, so a failing test doesn't lose it.
+      - name: Save the compiler cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-windows-x64-${{ github.sha }}
+
+      # One run, not shards: some tests only pass after earlier ones have run.
+      - name: Run the tests
+        timeout-minutes: 20
+        run: build/release/x64/Binaries/Tests/tests.exe --gtest_brief=1
