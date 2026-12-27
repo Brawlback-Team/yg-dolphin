@@ -5,6 +5,7 @@
 // (Orca/Bridge.h), and the switches a sandboxed launch turns on (Orca/Sandbox.h, --embed-adopted).
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -47,6 +48,7 @@
 #include "Core/System.h"
 #include "DolphinNoGUI/Embed.h"
 #include "InputCommon/ControlReference/ControlReference.h"
+#include "InputCommon/GCAdapter.h"
 #include "InputCommon/GCPadStatus.h"
 
 namespace Orca::Test
@@ -696,6 +698,74 @@ TEST(OrcaSandbox, DirectLinksOfferOnlyCandidatesTheSandboxCanReach)
     EXPECT_NE(d->find("a=ice-ufrag:abcd"), std::string::npos);
     EXPECT_NE(d->find("a=end-of-candidates"), std::string::npos);
   }
+}
+
+TEST(OrcaSandbox, ALauncherCanLeaveTheControllersToDolphin)
+{
+  ScopedEnv stdio("YOUGAME_STDIO", nullptr);
+  ScopedEnv bridge("YOUGAME_BRIDGE", nullptr);
+  ScopedEnv token("YOUGAME_TOKEN", nullptr);
+  ScopedEnv net("ORCA_NET", nullptr);
+  ScopedEnv dolphin("ORCA_DOLPHIN_CONTROLLERS", nullptr);
+  if (Sandbox::Jailed())
+    GTEST_SKIP() << "this process is in a sandbox";
+  EXPECT_FALSE(Sandbox::AppReadsControllers());
+  {
+    ScopedEnv on("YOUGAME_STDIO", "1");
+    EXPECT_TRUE(Sandbox::AppReadsControllers());
+    ScopedEnv zero("ORCA_DOLPHIN_CONTROLLERS", "0");
+    EXPECT_TRUE(Sandbox::AppReadsControllers());
+    ScopedEnv one("ORCA_DOLPHIN_CONTROLLERS", "1");
+    EXPECT_FALSE(Sandbox::AppReadsControllers());
+    // Still the app's bridge, for tickets and rooms.
+    EXPECT_TRUE(Sandbox::UnderApp());
+    // Inside the app's sandbox the app always reads them.
+    ScopedEnv jail("ORCA_NET", "internet");
+    EXPECT_TRUE(Sandbox::AppReadsControllers());
+  }
+  ScopedEnv url("YOUGAME_BRIDGE", "http://127.0.0.1:1");
+  ScopedEnv secret("YOUGAME_TOKEN", "t0ken");
+  EXPECT_TRUE(Sandbox::AppReadsControllers());
+  ScopedEnv one("ORCA_DOLPHIN_CONTROLLERS", "1");
+  EXPECT_FALSE(Sandbox::AppReadsControllers());
+}
+
+TEST(OrcaSandbox, WithTheLaunchersSwitchTheLocalPadIsDolphinsAdapter)
+{
+  ScopedEnv bridge("YOUGAME_BRIDGE", nullptr);
+  ScopedEnv token("YOUGAME_TOKEN", nullptr);
+  ScopedEnv net("ORCA_NET", nullptr);
+  ScopedEnv stdio("YOUGAME_STDIO", "1");
+  if (Sandbox::Jailed())
+    GTEST_SKIP() << "this process is in a sandbox";
+  using namespace Orca::UX;
+  // A controller in the second port, holding A.
+  GCAdapter::Report report;
+  report.data[0] = 0x21;
+  const std::array<u8, GCAdapter::REPORT_PORT_SIZE> port{0x10, 1, 0, 128, 128, 128, 128, 0, 0};
+  std::copy(port.begin(), port.end(),
+            report.data.begin() + GCAdapter::REPORT_HEADER_SIZE + GCAdapter::REPORT_PORT_SIZE);
+  report.origins.fill({128, 128, 128, 128, 0, 0});
+  report.age_ms = 1;
+  const bool gate = ControlReference::GetInputGate();
+  ControlReference::SetInputGate(true);
+  SetAdapterReportSource([&] { return std::optional(report); });
+  const Common::ScopeGuard cleanup([&] {
+    StopControllerStream();
+    SetAdapterReportSource({});
+    ControlReference::SetInputGate(gate);
+  });
+
+  // The app's bridge: only the app's snapshots count, and none has come.
+  StartControllerStreamFromEnvironment();
+  EXPECT_FALSE(LocalPad());
+  StopControllerStream();
+
+  ScopedEnv dolphin("ORCA_DOLPHIN_CONTROLLERS", "1");
+  StartControllerStreamFromEnvironment();
+  const std::optional<GCPadStatus> pad = LocalPad();
+  ASSERT_TRUE(pad);
+  EXPECT_EQ(pad->button, PAD_BUTTON_A);
 }
 
 TEST(OrcaSandbox, SessionsLeaveTheAdapterAndTheMacKeyboardToTheApp)

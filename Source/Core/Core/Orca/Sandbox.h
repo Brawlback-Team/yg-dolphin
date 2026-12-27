@@ -12,9 +12,9 @@
 //   YOUGAME_STDIO=1   the app's bridge is Orca's own stdin and stdout (Orca/Bridge.h)
 //   --embed-adopted   Windows: the window waits to be adopted into the app's (DolphinNoGUI/Embed.h)
 //   ORCA_NET          the network the sandbox gives Orca (NetMode), for the direct links
-// and what every session under the app does: Dolphin's own GameCube adapter code never starts (the
-// app's helper owns the adapter), and a Mac on the stdio bridge reads no keyboard of its own (the
-// page sends it as a pad). Without the sandbox's switches Orca behaves as before.
+// and what every session whose controllers the app reads does: Dolphin's own GameCube adapter code
+// never starts (the app's helper owns the adapter), and a Mac on the stdio bridge reads no keyboard
+// of its own (the page sends it as a pad). Without the sandbox's switches Orca behaves as before.
 namespace Orca::Sandbox
 {
 enum class NetMode
@@ -50,12 +50,16 @@ bool Jailed();
 bool PackJailed();
 
 // Dolphin's own GameCube adapter code (libusb, UsbDk on Windows, IOKit on a Mac). Never in a
-// session under the app or in its sandbox: the app's controller helper owns the adapter and sends
-// its ports in the snapshots. A session started without the app has no helper, so there Dolphin
-// reads the adapter and UX/ControllerSource.h takes the local pad from its reports.
-bool AdapterAllowed(bool session, bool app);
+// session whose controllers the app reads: its controller helper owns the adapter and sends its
+// ports in the snapshots. In any other session Dolphin reads the adapter and UX/ControllerSource.h
+// takes the local pad from its reports.
+bool AdapterAllowed(bool session, bool app_reads_controllers);
 // The app started this Orca: it named a bridge (stdio or loopback), or Orca runs in its sandbox.
 bool UnderApp();
+// The app reads the controllers and sends them over its bridge. Not when a launcher that uses the
+// bridge only for tickets and rooms sets ORCA_DOLPHIN_CONTROLLERS=1: then Dolphin reads them all.
+// Inside the app's sandbox the switch does nothing.
+bool AppReadsControllers();
 
 enum class Os
 {
@@ -65,9 +69,9 @@ enum class Os
 };
 Os ThisOs();
 // Dolphin's own keyboard device. On a Mac it reads the global key state (CGEventSourceKeyState), so
-// keys typed into the app's page would reach it: in a session on the stdio bridge the page sends
-// the keyboard as a pad instead, and Orca reads none.
-bool OsKeyboardAllowed(Os os, bool session, bool stdio);
+// keys typed into the app's page would reach it: in a session whose pads come over the stdio bridge
+// the page sends the keyboard as a pad instead, and Orca reads none.
+bool OsKeyboardAllowed(Os os, bool session, bool stdio_pads);
 
 // Error codes (orca error <code> <sentence>), with their sentences for the player.
 inline constexpr const char* EMBED_ERROR = "sandbox_embed";

@@ -690,7 +690,8 @@ static int Run(const int argc, char* argv[], const Embed::Options& embed)
 #ifdef __APPLE__
   // On the stdio bridge the page sends the keyboard as a pad, so read no global key state at all.
   if (!Orca::Sandbox::OsKeyboardAllowed(Orca::Sandbox::ThisOs(), Orca::SessionActive(),
-                                        Orca::Bridge::Enabled()))
+                                        Orca::Bridge::Enabled() &&
+                                            Orca::Sandbox::AppReadsControllers()))
   {
     ciface::Quartz::SetKeyboardEnabled(false);
     // A bridge-only pad contains no keyboard identities. Do not promise shortcut relays
