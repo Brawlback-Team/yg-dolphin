@@ -432,6 +432,36 @@ Snapshot SnapshotFromAdapter(const GCAdapter::Report& report)
   return snapshot;
 }
 
+int PortClaim::Next(const std::array<std::optional<bool>, 4>& pressed)
+{
+  if (m_port >= 0 && pressed[m_port])
+    return m_port;
+  m_port = -1;
+  int first = -1;
+  for (int port = 0; port < static_cast<int>(pressed.size()); ++port)
+  {
+    if (!pressed[port])
+      continue;
+    if (*pressed[port])
+      return m_port = port;
+    if (first < 0)
+      first = port;
+  }
+  return first;
+}
+
+void SeatClaimedPort(PortClaim& claim, Snapshot& snapshot)
+{
+  std::array<std::optional<bool>, 4> pressed;
+  for (size_t i = 0; i < pressed.size(); ++i)
+  {
+    if (snapshot.ports[i].connected)
+      pressed[i] = snapshot.ports[i].buttons != 0;
+  }
+  if (const int mine = claim.Next(pressed); mine > 0)
+    std::swap(snapshot.ports[0].seat, snapshot.ports[mine].seat);
+}
+
 GCPadStatus MapStandardPad(const StandardPad& pad)
 {
   GCPadStatus status;

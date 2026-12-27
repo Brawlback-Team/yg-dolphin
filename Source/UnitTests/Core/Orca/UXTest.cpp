@@ -3922,6 +3922,70 @@ TEST(OrcaUXAdapterReports, EveryPortWorksAndTheFirstConnectedOneIsTheLocalPad)
   EXPECT_FALSE(ChooseLocalPad(SnapshotFromAdapter(AdapterReport({})), 1));
 }
 
+TEST(OrcaUXAdapterReports, TheFirstControllerPressedIsTheLocalPad)
+{
+  constexpr std::array<u8, 9> IDLE{0x10, 0, 0, 128, 128, 128, 128, 0, 0};
+  constexpr std::array<u8, 9> A_DOWN{0x10, 0x01, 0, 128, 128, 128, 128, 0, 0};
+  StopControllerStream();
+  std::optional<GCAdapter::Report> report;
+  SetAdapterReportSource([&] { return report; });
+  const auto port = [&](std::array<std::array<u8, 9>, 4> ports) {
+    report = AdapterReport(ports);
+    LocalPad(true);
+    const auto device = LastLocalDevice();
+    return device ? device->index : -1;
+  };
+  // Controllers in ports 1 and 2, the player on 2: that press counts, and port 1 can't take over.
+  EXPECT_EQ(port({IDLE, IDLE, EMPTY_PORT, EMPTY_PORT}), 0);
+  EXPECT_EQ(port({IDLE, A_DOWN, EMPTY_PORT, EMPTY_PORT}), 1);
+  EXPECT_EQ(port({IDLE, IDLE, EMPTY_PORT, EMPTY_PORT}), 1);
+  EXPECT_EQ(port({A_DOWN, IDLE, EMPTY_PORT, EMPTY_PORT}), 1);
+  // Its controller unplugged: the other one, and the next press picks again.
+  EXPECT_EQ(port({IDLE, EMPTY_PORT, EMPTY_PORT, EMPTY_PORT}), 0);
+  EXPECT_EQ(port({IDLE, IDLE, A_DOWN, EMPTY_PORT}), 2);
+  // The adapter unplugged: nothing is remembered.
+  report.reset();
+  EXPECT_FALSE(LocalPad(true));
+  EXPECT_EQ(port({IDLE, IDLE, IDLE, EMPTY_PORT}), 0);
+  // Two local players: ports stay seats in order, whoever presses.
+  SetLocalPadCount(2);
+  EXPECT_EQ(port({IDLE, A_DOWN, EMPTY_PORT, EMPTY_PORT}), 0);
+  ASSERT_TRUE(LastLocalDevice(1));
+  EXPECT_EQ(LastLocalDevice(1)->index, 1);
+  SetLocalPadCount(1);
+  SetAdapterReportSource({});
+}
+
+TEST(OrcaUXMappedPad, AnyOfDolphinsPortsIsTheLocalPad)
+{
+  std::array<GCPadStatus, 4> pads{};
+  for (GCPadStatus& pad : pads)
+    pad = NeutralPad();
+  PortClaim claim;
+  const auto read = [&] { return MappedPad(claim, [&](int port) { return pads[port]; }); };
+  // Set up on Dolphin's port 2, with nothing mapped on port 1.
+  EXPECT_EQ(read().button, 0);
+  pads[1].button = PAD_BUTTON_B;
+  EXPECT_EQ(read().button, PAD_BUTTON_B);
+  pads[1].button = 0;
+  pads[1].stickX = 200;
+  pads[0].button = PAD_BUTTON_A;
+  EXPECT_EQ(read().button, 0);
+  EXPECT_EQ(read().stickX, 200);
+  // Its device gone: port 1.
+  pads[1].isConnected = false;
+  EXPECT_EQ(read().button, PAD_BUTTON_A);
+  // The same controller mapped on two ports: the lower one.
+  pads[1] = pads[0];
+  pads[1].stickX = 200;
+  claim.Forget();
+  EXPECT_EQ(read().stickX, pads[0].stickX);
+  // No device anywhere: port 1's pad, not connected.
+  for (GCPadStatus& pad : pads)
+    pad.isConnected = false;
+  EXPECT_FALSE(read().isConnected);
+}
+
 TEST(OrcaUXAdapterReports, SticksAndTriggersCountFromTheirOrigin)
 {
   const auto read = [&](std::array<u8, 9> port) {
