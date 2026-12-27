@@ -315,8 +315,9 @@ public:
     return true;
   }
 
-  // Rollback harness diagnostics: when set, DoMarker records (name, write position) in write mode.
-  static inline std::vector<std::pair<std::string, const u8*>>* s_marker_log = nullptr;
+  // The rollback harness logs markers in the CPU thread's state buffer. The video thread may
+  // concurrently save a separate stream snapshot and must never write to that log.
+  static inline thread_local std::vector<std::pair<std::string, const u8*>>* s_marker_log = nullptr;
 
   void DoMarker(const std::string& prevName, u32 arbitraryNumber = 0x42)
   {
