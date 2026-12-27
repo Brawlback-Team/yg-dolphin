@@ -45,6 +45,7 @@
 #include "Core/Orca/BootPhase.h"
 #include "Core/Orca/Bundle.h"
 #include "Core/Orca/Disc.h"
+#include "Core/Orca/FolderSD.h"
 #include "Core/Orca/Session/Session.h"
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/PowerPC.h"
@@ -1088,11 +1089,27 @@ bool PrepareLauncherBoot(Profile* profile, const std::string& executable_path,
     std::string folder;
     SplitPath(executable_path, &folder, nullptr, nullptr);
     const std::string image = folder + profile->sd_image;
-    files.push_back({image, profile->sd_image_hash,
-                     fmt::format("Orca: {} is missing or is not the SD card profile {} names", image,
-                                 profile->game_id), profile->sd_image_size});
-    // Read-only, as before; a cache hit can run offline while its audit is pending.
-    profile->sd_image_path = image;
+    std::string source = GetEnv("ORCA_SD_FOLDER");
+    if (source.empty() && !File::Exists(image) && File::IsDirectory(folder + "sd"))
+      source = folder + "sd";
+    if (source.empty())
+    {
+      files.push_back({image, profile->sd_image_hash,
+                       fmt::format("Orca: {} is missing or is not the SD card profile {} names",
+                                   image, profile->game_id),
+                       profile->sd_image_size});
+      profile->sd_image_path = image;
+    }
+    else
+    {
+      auto card = FolderSD::OpenProjectPlus(source, profile->sd_image_hash, error);
+      if (!card)
+        return false;
+      // Compatibility follows the bytes that IOS will see.
+      profile->sd_image_hash = card->Hash();
+      profile->folder_sd = std::move(card);
+      NOTICE_LOG_FMT(BOOT, "Orca: verified SD folder {} ({})", source, profile->sd_image_hash);
+    }
   }
   profile->boot_audit = BootAudit::Audit::Start(std::move(files),
                                               File::GetUserPath(D_CACHE_IDX) + "OrcaBoot");

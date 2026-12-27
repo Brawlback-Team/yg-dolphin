@@ -354,7 +354,7 @@ static u64 GetSize(const File::FSTEntry& entry)
 }
 
 static bool Pack(const std::function<bool()>& cancelled, const File::FSTEntry& entry, bool is_root,
-                 std::vector<u8>& tmp_buffer)
+                 std::vector<u8>& tmp_buffer, std::vector<SDFileExtent>* extents)
 {
   if (cancelled())
     return false;
@@ -369,8 +369,9 @@ static bool Pack(const std::function<bool()>& cancelled, const File::FSTEntry& e
     }
 
     FIL dst{};
-    const auto open_error_code =
-        f_open(&dst, entry.virtualName.c_str(), FA_CREATE_ALWAYS | FA_WRITE);
+    // Never reuse an existing short name when collecting extents for a read-only card.
+    const auto mode = extents ? FA_CREATE_NEW : FA_CREATE_ALWAYS;
+    const auto open_error_code = f_open(&dst, entry.virtualName.c_str(), mode | FA_WRITE);
     if (open_error_code != FR_OK)
     {
       ERROR_LOG_FMT(COMMON, "Failed to open file {} in SD image: {}", entry.physicalName,
@@ -379,7 +380,7 @@ static bool Pack(const std::function<bool()>& cancelled, const File::FSTEntry& e
     }
 
     const size_t src_size = src.GetSize();
-    if (src.GetSize() != entry.size)
+    if (src_size != entry.size)
     {
       ERROR_LOG_FMT(COMMON, "File at {} does not match previously read filesize ({} != {})",
                     entry.physicalName, entry.size, src_size);
@@ -391,6 +392,24 @@ static bool Pack(const std::function<bool()>& cancelled, const File::FSTEntry& e
       ERROR_LOG_FMT(COMMON, "File at {} is too large to fit into FAT ({} >= 4GiB)",
                     entry.physicalName, entry.size);
       return false;
+    }
+
+    if (extents)
+    {
+      // On a new volume with no deletions FatFs allocates sequentially. Seek to the end to
+      // allocate the chain without writing data. Reject a short seek or a fragmented allocation.
+      const auto result = f_lseek(&dst, static_cast<FSIZE_t>(entry.size));
+      const u64 cluster = static_cast<u64>(dst.obj.fs->csize) * SECTOR_SIZE;
+      const u64 start = dst.obj.sclust;
+      const bool contiguous =
+          !entry.size || (start >= 2 && start + (entry.size - 1) / cluster == dst.clust);
+      const bool allocated = result == FR_OK && f_tell(&dst) == entry.size && contiguous;
+      const u64 data_start = static_cast<u64>(dst.obj.fs->database) * SECTOR_SIZE;
+      if (f_close(&dst) != FR_OK || !allocated)
+        return false;
+      if (entry.size)
+        extents->push_back({data_start + (start - 2) * cluster, entry.size, entry.physicalName});
+      return true;
     }
 
     u64 size = entry.size;
@@ -463,7 +482,7 @@ static bool Pack(const std::function<bool()>& cancelled, const File::FSTEntry& e
 
   for (const File::FSTEntry& child : entry.children)
   {
-    if (!Pack(cancelled, child, false, tmp_buffer))
+    if (!Pack(cancelled, child, false, tmp_buffer, extents))
       return false;
   }
 
@@ -509,6 +528,44 @@ static void SortFSTFilesFirst(File::FSTEntry* root)
     SortFSTFilesFirst(&child);
 }
 
+static bool FormatAndPack(const std::function<bool()>& cancelled, const File::FSTEntry& root,
+                          u32 cluster_bytes, u8 fats, std::vector<SDFileExtent>* extents)
+{
+  MKFS_PARM options = {};
+  options.fmt = FM_FAT32 | FM_SFD;
+  options.n_fat = fats;  // Number of FATs (0: automatic, one)
+  options.align = 1;     // Alignment of the data region (in sectors)
+  options.n_root = 0;    // Number of root directory entries: automatic (and unused for FAT32)
+  options.au_size = cluster_bytes;  // Cluster size (0: automatic)
+
+  std::vector<u8> tmp_buffer(MAX_CLUSTER_SIZE);
+  const auto mkfs_error_code =
+      f_mkfs("", &options, tmp_buffer.data(), static_cast<UINT>(tmp_buffer.size()));
+  if (mkfs_error_code != FR_OK)
+  {
+    ERROR_LOG_FMT(COMMON, "Failed to initialize SD image filesystem: {}",
+                  FatFsErrorToString(mkfs_error_code));
+    return false;
+  }
+
+  FATFS fs{};
+  const auto mount_error_code = f_mount(&fs, "", 0);
+  if (mount_error_code != FR_OK)
+  {
+    ERROR_LOG_FMT(COMMON, "Failed to mount SD image filesystem: {}",
+                  FatFsErrorToString(mount_error_code));
+    return false;
+  }
+  Common::ScopeGuard unmount_guard{[] { f_unmount(""); }};
+
+  if (!Pack(cancelled, root, true, tmp_buffer, extents))
+  {
+    ERROR_LOG_FMT(COMMON, "Failed to pack SD folder {}", root.physicalName);
+    return false;
+  }
+  return true;
+}
+
 // A new FAT32 image of `size` bytes at `image_path` (written to a temporary file and renamed into
 // place) holding `root`'s tree.
 static bool WriteImage(const std::function<bool()>& cancelled, const File::FSTEntry& root, u64 size,
@@ -543,41 +600,8 @@ static bool WriteImage(const std::function<bool()>& cancelled, const File::FSTEn
     return false;
   }
 
-  MKFS_PARM options = {};
-  options.fmt = FM_FAT32 | FM_SFD;
-  options.n_fat = fats;            // Number of FATs (0: automatic, one)
-  options.align = 1;               // Alignment of the data region (in sectors)
-  options.n_root = 0;              // Number of root directory entries: automatic (and unused for FAT32)
-  options.au_size = cluster_bytes;  // Cluster size (0: automatic)
-
-  std::vector<u8> tmp_buffer(MAX_CLUSTER_SIZE);
-  const auto mkfs_error_code =
-      f_mkfs("", &options, tmp_buffer.data(), static_cast<UINT>(tmp_buffer.size()));
-  if (mkfs_error_code != FR_OK)
-  {
-    ERROR_LOG_FMT(COMMON, "Failed to initialize SD image filesystem: {}",
-                  FatFsErrorToString(mkfs_error_code));
+  if (!FormatAndPack(cancelled, root, cluster_bytes, fats, nullptr))
     return false;
-  }
-
-  FATFS fs{};
-  const auto mount_error_code = f_mount(&fs, "", 0);
-  if (mount_error_code != FR_OK)
-  {
-    ERROR_LOG_FMT(COMMON, "Failed to mount SD image filesystem: {}",
-                  FatFsErrorToString(mount_error_code));
-    return false;
-  }
-  Common::ScopeGuard unmount_guard{[] { f_unmount(""); }};
-
-  if (!Pack(cancelled, root, true, tmp_buffer))
-  {
-    ERROR_LOG_FMT(COMMON, "Failed to pack folder {} to SD image at {}", root.physicalName,
-                  temp_image_path);
-    return false;
-  }
-
-  unmount_guard.Exit();  // unmount before closing the image
 
   if (!image.Close())
   {
@@ -633,9 +657,8 @@ bool SyncSDFolderToSDImage(const std::function<bool()>& cancelled, bool determin
   return true;
 }
 
-bool BuildSDImageFromFiles(std::span<const SDImageFile> files, u64 size,
-                           const std::string& image_path, std::string* error, u32 cluster_bytes,
-                           u8 fats)
+static bool PrepareSDTree(std::span<const SDImageFile> files, u64 size, u32 cluster_bytes, u8 fats,
+                          File::FSTEntry& root, std::string* error)
 {
   if (cluster_bytes != 0 && (cluster_bytes < SECTOR_SIZE || cluster_bytes > MAX_CLUSTER_SIZE ||
                              (cluster_bytes & (cluster_bytes - 1)) != 0))
@@ -655,7 +678,6 @@ bool BuildSDImageFromFiles(std::span<const SDImageFile> files, u64 size,
     return false;
   }
   // The tree exactly as listed: folders from the paths, each file its listed source and size.
-  File::FSTEntry root;
   root.isDirectory = true;
   root.physicalName = "(listed files)";
   for (const SDImageFile& file : files)
@@ -705,6 +727,33 @@ bool BuildSDImageFromFiles(std::span<const SDImageFile> files, u64 size,
              "folder of more than 65,536 entries)";
     return false;
   }
+  return true;
+}
+
+bool BuildSDLayout(std::span<const SDImageFile> files, u64 size, u32 cluster_bytes, u8 fats,
+                   FatFsCallbacks& callbacks, std::vector<SDFileExtent>* extents,
+                   std::string* error)
+{
+  File::FSTEntry root;
+  if (!PrepareSDTree(files, size, cluster_bytes, fats, root, error))
+    return false;
+  extents->clear();
+  bool ok = false;
+  RunInFatFsContext(callbacks, [&] {
+    ok = FormatAndPack([] { return false; }, root, cluster_bytes, fats, extents);
+  });
+  if (!ok)
+    *error = "could not allocate the folder's files on the SD card";
+  return ok;
+}
+
+bool BuildSDImageFromFiles(std::span<const SDImageFile> files, u64 size,
+                           const std::string& image_path, std::string* error, u32 cluster_bytes,
+                           u8 fats)
+{
+  File::FSTEntry root;
+  if (!PrepareSDTree(files, size, cluster_bytes, fats, root, error))
+    return false;
   if (!WriteImage([] { return false; }, root, size, image_path, /*deterministic*/ true,
                   cluster_bytes, fats))
   {

@@ -23,6 +23,7 @@
 #include <picojson.h>
 #include <xxh3.h>
 
+#include "Common/FatFsUtil.h"
 #include "Common/FileUtil.h"
 #include "Common/CommonPaths.h"
 #include "Common/IOFile.h"
@@ -32,6 +33,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/Config/SessionSettings.h"
 #include "Core/Orca/Bundle.h"
+#include "Core/Orca/FolderSD.h"
 #include "Core/Orca/Mod.h"
 #include "Core/Orca/Music.h"
 #include "Core/Orca/Profile.h"
@@ -893,6 +895,114 @@ TEST(OrcaMod, SdImageIsDeterministic)
   const std::vector<Orca::Mod::SdSource> big{{"b.bin", dir + "b.bin", 100000}};
   EXPECT_FALSE(Orca::Mod::BuildSdImage(big, 32768, dir + "four.raw", &error));
   File::DeleteDirRecursively(dir);
+}
+
+TEST(OrcaMod, FolderSDMatchesEveryByteOfThePackedCard)
+{
+  const std::string dir = File::CreateTempDir() + "/";
+  Common::ScopeGuard cleanup([&] { File::DeleteDirRecursively(dir); });
+  ASSERT_TRUE(File::WriteStringToFile(dir + "a", "alpha"));
+  ASSERT_TRUE(File::WriteStringToFile(dir + "b", std::string(100000, 'b')));
+  ASSERT_TRUE(File::WriteStringToFile(dir + "empty", ""));
+  std::vector<Common::SDImageFile> files{{"Project+/pf/b.bin", dir + "b", 100000},
+                                         {"Project+/RSBE01.txt", dir + "a", 5},
+                                         {"z.txt", dir + "a", 5}};
+  constexpr u64 size = 64 << 20;
+  std::string error;
+  auto card = Orca::FolderSD::Build(files, size, 0, 1, &error);
+  ASSERT_TRUE(card) << error;
+  EXPECT_EQ(card->Hash(), "0da52d2d776c7a5b5caeeeb2cd106ed1");
+  files.push_back({"empty", dir + "empty", 0});
+  ASSERT_TRUE(Common::BuildSDImageFromFiles(files, size, dir + "ref.raw", &error)) << error;
+  std::ranges::reverse(files);
+  card = Orca::FolderSD::Build(files, size, 0, 1, &error);
+  ASSERT_TRUE(card) << error;
+  EXPECT_EQ(card->Hash(), Orca::HashFile(dir + "ref.raw"));
+  EXPECT_EQ(card->Size(), size);
+  File::IOFile reference(dir + "ref.raw", "rb");
+  // Straddle page, sector, directory and file boundaries, including the last partial read.
+  std::vector<u8> actual(65539), expected(actual.size());
+  for (u64 offset = 0; offset < size; offset += actual.size())
+  {
+    const size_t count = std::min<u64>(size - offset, actual.size());
+    ASSERT_TRUE(reference.ReadBytes(expected.data(), count));
+    ASSERT_TRUE(card->Read(offset, std::span{actual}.first(count)));
+    ASSERT_TRUE(std::equal(actual.begin(), actual.begin() + count, expected.begin())) << offset;
+  }
+  EXPECT_TRUE(card->Read(size, {}));
+  EXPECT_FALSE(card->Read(size - 1, actual));
+  EXPECT_FALSE(card->Read(~u64{0}, actual));
+  files.back().size++;
+  EXPECT_FALSE(Orca::FolderSD::Build(files, size, 0, 1, &error));
+  // Case aliases must not truncate an earlier FAT entry or reuse its clusters.
+  files = {{"data", dir + "a", 5}, {"DATA", dir + "b", 100000}};
+  EXPECT_FALSE(Orca::FolderSD::Build(files, size, 0, 1, &error));
+}
+
+TEST(OrcaMod, ProjectPlusFolderRequiresAnApprovedLayout)
+{
+  const std::string dir = File::CreateTempDir() + "/";
+  Common::ScopeGuard cleanup([&] { File::DeleteDirRecursively(dir); });
+  std::string error;
+  ASSERT_TRUE(File::WriteStringToFile(dir + "game.txt", "unapproved"));
+  EXPECT_FALSE(Orca::FolderSD::OpenProjectPlus(dir, "unknown", &error));
+  EXPECT_NE(error.find("no verified SD folder"), std::string::npos);
+  constexpr auto release = "5a9d851ea39afcbe15a1d17e8e42cf5d";
+  EXPECT_FALSE(Orca::FolderSD::OpenProjectPlus(dir, release, &error));
+  EXPECT_NE(error.find("does not match Project+ 3.2.1b"), std::string::npos);
+  ASSERT_TRUE(File::WriteStringToFile(dir + ".hidden", "extra"));
+  EXPECT_FALSE(Orca::FolderSD::OpenProjectPlus(dir, release, &error));
+  EXPECT_NE(error.find("unsupported SD path"), std::string::npos);
+}
+
+TEST(OrcaMod, TreeBootWithoutCacheUsesOnlyListedFilesAndDetectsChanges)
+{
+  Bundle b = MakeBundle(BrawlWith("sd", R"({"bytes": 67108864})"));
+  const std::string cache = Orca::GetEnv("ORCA_SD_CACHE");
+  Common::ScopeGuard cleanup([&] {
+    SetEnv("ORCA_SD_CACHE", cache);
+    File::DeleteDirRecursively(b.dir);
+  });
+  SetEnv("ORCA_SD_CACHE", "");
+  b.Add("sd/RSBE01.txt", "original");
+  b.WriteTree();
+  ASSERT_TRUE(File::WriteStringToFile(b.dir + "sd/stray", "ignored"));
+  std::string error;
+  auto profile = Orca::LoadModProfile(b.dir, &error);
+  ASSERT_TRUE(profile) << error;
+  bool wrong_disc = false;
+  ASSERT_TRUE(Orca::PrepareModBoot(&*profile, nullptr, "", "RSBE01", 2, &error, &wrong_disc))
+      << error;
+  ASSERT_TRUE(profile->folder_sd);
+  EXPECT_TRUE(profile->sd_image_path.empty());
+  EXPECT_EQ(profile->folder_sd->Hash(), profile->mod->sd_image_hash);
+  const auto image = Orca::Mod::PrepareSdImage(*profile->mod, b.dir + "cache", &error);
+  ASSERT_TRUE(image) << error;
+  EXPECT_EQ(image->hash, profile->folder_sd->Hash());
+  std::string bytes;
+  ASSERT_TRUE(File::ReadFileToString(image->path, bytes));
+  const auto offset = bytes.find("original");
+  ASSERT_NE(offset, std::string::npos);
+  // The new bytes have the right size, but differ from what the session verified.
+  ASSERT_TRUE(File::WriteStringToFile(b.dir + "sd/RSBE01.txt", "modified"));
+  std::array<u8, 8> data{};
+  EXPECT_FALSE(profile->folder_sd->Read(offset, data));
+  EXPECT_EQ(data, (std::array<u8, 8>{}));
+  // Even if the tree manifest is stale, booting with different bytes must change the key.
+  auto changed = Orca::LoadModProfile(b.dir, &error);
+  ASSERT_TRUE(changed) << error;
+  ASSERT_TRUE(Orca::PrepareModBoot(&*changed, nullptr, "", "RSBE01", 2, &error, &wrong_disc))
+      << error;
+  EXPECT_NE(changed->mod->sd_image_hash, profile->mod->sd_image_hash);
+  ASSERT_TRUE(File::WriteStringToFile(b.dir + "sd/RSBE01.txt", "original"));
+  ASSERT_TRUE(profile->folder_sd->Read(offset, data));
+  EXPECT_EQ(std::string(data.begin(), data.end()), "original");
+  // Cached pages continue to serve the boot bytes until evicted. A refill must verify again.
+  ASSERT_TRUE(File::WriteStringToFile(b.dir + "sd/RSBE01.txt", "modified"));
+  ASSERT_TRUE(profile->folder_sd->Read(offset, data));
+  EXPECT_EQ(std::string(data.begin(), data.end()), "original");
+  ASSERT_TRUE(profile->folder_sd->Read(offset + (2 << 20), data));
+  EXPECT_FALSE(profile->folder_sd->Read(offset, data));
 }
 
 // The cache: built once, then reused while it hashes as recorded; a damaged one is rebuilt; at

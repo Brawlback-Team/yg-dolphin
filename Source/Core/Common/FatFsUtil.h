@@ -6,6 +6,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "Common/Common.h"
 #include "Common/CommonTypes.h"
@@ -48,6 +49,17 @@ public:
   virtual int DiskIOCtl(u8 pdrv, u8 cmd, void* buff) = 0;
   virtual u32 GetCurrentTimeFAT();
 };
+
+// Format the same volume as BuildSDImageFromFiles, but only write filesystem metadata to
+// the callbacks. Each nonempty file occupies a contiguous extent on the freshly formatted card.
+struct SDFileExtent
+{
+  u64 offset;
+  u64 size;
+  std::string source_path;
+};
+bool BuildSDLayout(std::span<const SDImageFile> files, u64 size, u32 cluster_bytes, u8 fats,
+                   FatFsCallbacks& callbacks, std::vector<SDFileExtent>* extents, std::string* error);
 
 void RunInFatFsContext(FatFsCallbacks& callbacks, const std::function<void()>& function);
 }  // namespace Common

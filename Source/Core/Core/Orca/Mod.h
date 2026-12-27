@@ -24,7 +24,7 @@ class CPUThreadGuard;
 //   mod.json        engine settings and what the mod offers (ParseManifest)
 //   tree.json       written by the app: {"tree": "<treeHash>", "files": [{path, sha256, bytes}...]}
 //   launcher.dol    when mod.json names one
-//   sd/...          the SD card as files, when mod.json has "sd" (built into an image, BuildSdImage)
+//   sd/...          the read-only card for a mod with "sd" (FolderSD or an optional cached image)
 //   orca/patches/<name>.patches, orca/textures/..., orca/jitwarm
 //
 // A flat bundle (mod.json format 2, Core/Orca/Bundle.h) is the same game data as at most eight files
@@ -280,7 +280,7 @@ struct ModInfo
 // session. Every mod-mode branch keys on this, so legacy sessions run exactly the code they ran.
 const ModInfo* ActiveMod();
 
-// The SD card for a mod with "sd": the image built from exactly the tree's sd/ files (never a
+// The optional on-disk cache uses an image built from exactly the tree's sd/ files (never a
 // directory scan), deterministic FAT (sorted tree, zero times), `bytes` long, cached in
 // `cache_dir` as <SdTreeHash>-<SD_BUILDER>.raw (written atomically, reused while its hash matches
 // the one recorded when it was built, at most the newest two kept). On success, the image's path
