@@ -1500,6 +1500,9 @@ void InitOverlay()
   s_dim_at = -1;
   if (const char* v = std::getenv("ORCA_UX_STATS"); v && (v[0] == '1' || v[0] == '2'))
     s_stats = v[0] == '2' ? Stats::Full : Stats::Ping;
+  // The frame meter without the app, which has its own "perf" command.
+  if (const char* v = std::getenv("ORCA_UX_PERF"); v && v[0] == '0')
+    s_perf = Perf::Off;
   if (const char* v = std::getenv("ORCA_UX_OVERLAY_DEMO"); v && v[0] == '1')
     s_demo = true;
   // A pause must not count as a slow frame. Runs on whichever thread pauses. A paused or stopping

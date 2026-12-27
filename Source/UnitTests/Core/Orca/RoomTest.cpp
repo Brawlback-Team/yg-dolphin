@@ -4173,6 +4173,23 @@ TEST_F(OrcaRoomRuntime, ServerCloseEchoesTheSameCodeBeforeCleanup)
   }
 }
 
+TEST_F(OrcaRoomRuntime, OneMillisecondReceiveWaitsInsteadOfReturningAtOnce)
+{
+  // The room thread receives with a 1 ms timeout. Rounded down, the time left after the first
+  // read was 0 ms, so the receive returned without waiting and the thread spun a CPU core.
+  const std::string code = "receive1ms";
+  Request("/configure/" + code, "{}");
+  Common::WebSocket socket;
+  std::string error;
+  ASSERT_TRUE(socket.Connect("ws" + url.substr(4) + "/room/" + code, 2s, &error)) << error;
+  ASSERT_TRUE(socket.ReceiveText(1s));
+  const auto since = RoomClock::now();
+  for (int i = 0; i < 50; ++i)
+    socket.ReceiveText(1ms);
+  EXPECT_GE(RoomClock::now() - since, 40ms);
+  socket.Close();
+}
+
 TEST_F(OrcaRoomRuntime, CloseWaitsForAcknowledgementButKeepsItsTwoHundredMillisecondBudget)
 {
   for (const int delay_ms : {60, 1000})

@@ -47,6 +47,13 @@ bool WaitSocket(curl_socket_t socket, bool for_write, std::chrono::milliseconds 
   return poll(&pfd, 1, static_cast<int>(timeout.count())) > 0;
 #endif
 }
+
+// The time left until `deadline`, rounded up: a wait with under a millisecond left still waits, so
+// a loop of 1 ms receives doesn't spin.
+std::chrono::milliseconds TimeLeft(std::chrono::steady_clock::time_point deadline)
+{
+  return std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+}
 }  // namespace
 
 struct WebSocket::Impl
@@ -120,8 +127,7 @@ struct WebSocket::Impl
         return true;
       if (result != CURLE_OK && result != CURLE_AGAIN)
         return false;
-      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-          deadline - std::chrono::steady_clock::now());
+      const auto left = TimeLeft(deadline);
       if (left.count() <= 0 || !WaitSocket(socket, true, left))
         return false;
     }
@@ -280,8 +286,7 @@ bool WebSocket::SendText(std::string_view text, std::chrono::milliseconds timeou
       m_impl->Fail(fmt::format("WebSocket send failed: {}", curl_easy_strerror(result)), "send");
       return false;
     }
-    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-        deadline - std::chrono::steady_clock::now());
+    const auto left = TimeLeft(deadline);
     if (left.count() <= 0 || !WaitSocket(m_impl->socket, true, left))
     {
       m_impl->Fail("WebSocket send timed out", "send");
@@ -303,8 +308,7 @@ std::optional<std::string> WebSocket::ReceiveText(std::chrono::milliseconds time
         curl_ws_recv(m_impl->curl, buffer.data(), buffer.size(), &received, &meta);
     if (result == CURLE_AGAIN)
     {
-      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-          deadline - std::chrono::steady_clock::now());
+      const auto left = TimeLeft(deadline);
       if (left.count() <= 0 || !WaitSocket(m_impl->socket, false, left))
         return std::nullopt;
       continue;

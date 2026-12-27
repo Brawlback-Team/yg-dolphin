@@ -555,9 +555,10 @@ void SerialInterfaceManager::UpdateDevices()
 
 void SerialInterfaceManager::RelatchInputs()
 {
-  // Orca: the game reads each channel's buffer a few ms after the frame hook, when the poll just
-  // before the hook set RDST. Writing the buffer here, without touching status bits or interrupts,
-  // puts this frame's session pads into that read. See ORCA.md, "Input latency".
+  // Orca: the game reads each channel's buffer just after the frame hook, but only while the
+  // channel's RDST is set; else it keeps the pads it read last. The last poll's RDST may be gone (a
+  // slow frame reads late, and a rollback can start right after it), so set it with the buffer, as
+  // a poll does. No interrupt is raised. See ORCA.md, "Input latency".
   // Verified for Brawl and Project+ only: a new game must be checked to read RDST the same way.
   for (u32 i = 0; i != MAX_SI_CHANNELS; ++i)
   {
@@ -568,6 +569,7 @@ void SerialInterfaceManager::RelatchInputs()
     m_channel[i].in_hi.hex = hi;
     m_channel[i].in_lo.hex = lo;
     m_channel[i].in_hi.ERRLATCH = errlatch;
+    m_status_reg.hex |= GetRDSTBit(i);
   }
 }
 
