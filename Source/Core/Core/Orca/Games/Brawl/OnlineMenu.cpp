@@ -51,8 +51,9 @@ bool Pointer(const GuestMemory& m, u32 p)
   return p % 4 == 0 && m.Valid(p);
 }
 
-// Leaves the main menu `manager` runs as the menu's own exit does: the clear color back, then the
-// code, then the step. The caller has checked that the menu is built and can be left.
+// Leaves the main menu `manager` runs as the menu's own exits do: the clear color back, then the
+// code, then the step. Unlike them, it doesn't call gfKeepFrameBuffer::startKeepScreen (0x80024e20)
+// after that. The caller has checked that the menu is built and can be left.
 void LeaveMainMenu(GuestMemory& m, u32 manager, u32 exit)
 {
   const u32 menu = m.Read32(manager + MANAGER_SCENE);
