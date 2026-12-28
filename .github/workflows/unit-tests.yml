@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: unit-tests-${{ github.ref }}
-  cancel-in-progress: true
+  # A merge to main never stops the run of the one before it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows:
@@ -63,6 +64,11 @@ jobs:
           -DENABLE_QT=OFF
           -DENCODE_FRAMEDUMPS=OFF
           -DUSE_RETRO_ACHIEVEMENTS=OFF
+          -DUSE_MGBA=OFF
+          -DUSE_UPNP=OFF
+          -DUSE_DISCORD_PRESENCE=OFF
+          -DENABLE_ANALYTICS=OFF
+          -DENABLE_AUTOUPDATE=OFF
           -DCMAKE_C_COMPILER=cl
           -DCMAKE_CXX_COMPILER=cl
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
@@ -121,7 +127,7 @@ jobs:
           key: ccache-tests-linux-x64-${{ github.sha }}
           restore-keys: ccache-tests-linux-x64-
 
-      # The switches of Tools/orca-package-linux.sh that choose libraries: the bundled ones, not
+      # The feature and library switches of Tools/orca-package-linux.sh: the bundled libraries, not
       # whatever the runner has installed.
       - name: Configure
         run: >-
@@ -139,6 +145,11 @@ jobs:
           -DENABLE_QT=OFF
           -DENCODE_FRAMEDUMPS=OFF
           -DUSE_RETRO_ACHIEVEMENTS=OFF
+          -DUSE_MGBA=OFF
+          -DUSE_UPNP=OFF
+          -DUSE_DISCORD_PRESENCE=OFF
+          -DENABLE_ANALYTICS=OFF
+          -DENABLE_AUTOUPDATE=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
