@@ -579,6 +579,8 @@ struct Teardown
 } s_teardown;
 
 std::atomic<int> s_local_count{1};
+// Where the lead's read puts player 2's pad during a solo Versus frame (VersusPadScope), else null.
+thread_local std::optional<GCPadStatus>* s_versus_second = nullptr;
 
 // Dolphin's own adapter, for a session without the app. Guarded by s_stream_lock.
 std::function<std::optional<GCAdapter::Report>()> s_report_source;
@@ -596,11 +598,14 @@ std::optional<Snapshot> AdapterSnapshot(double* age_ms)
   }
   *age_ms = report->age_ms;
   Snapshot snapshot = SnapshotFromAdapter(*report);
-  // Two local players: ports stay seats in order.
-  if (s_local_count.load(std::memory_order_relaxed) == 1)
-    SeatClaimedPort(s_adapter_claim, snapshot);
-  else
+  // Two local players: ports stay seats in order. In solo Versus that takes a controller in both of
+  // the first two ports, and the claim is kept for the menus.
+  const bool versus_pair =
+      s_versus_second && snapshot.ports[0].connected && snapshot.ports[1].connected;
+  if (s_local_count.load(std::memory_order_relaxed) != 1)
     s_adapter_claim.Forget();
+  else if (!versus_pair)
+    SeatClaimedPort(s_adapter_claim, snapshot);
   return snapshot;
 }
 
@@ -623,7 +628,6 @@ std::array<std::atomic<int>, MAX_LOCAL> s_local_devices{NO_DEVICE, NO_DEVICE};
 std::array<std::atomic<bool>, MAX_LOCAL> s_assignment_known{false, false};
 // Each local seat's pad on a screen that holds the keyboard. CPU thread only, like LocalPad.
 std::array<PadKeys, MAX_LOCAL> s_pad_keys;
-thread_local std::optional<GCPadStatus>* s_versus_second = nullptr;
 
 int PackDevice(PadSource source, int index)
 {

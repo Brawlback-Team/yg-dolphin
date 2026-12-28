@@ -4110,6 +4110,19 @@ TEST(OrcaUXAdapterReports, LocalVersusReadsTheSecondControllerWithoutTheApp)
   ExpectSame(*first, NeutralPad());
   ASSERT_TRUE(second);
   ExpectSame(*second, NeutralPad());
+  // The controller in port 2 was pressed first, in the menus: still player 2's in Versus, and the
+  // menus are its again afterwards.
+  adapter.report = AdapterReport({});
+  EXPECT_FALSE(LocalPad(true));
+  adapter.report = AdapterReport({IDLE_PORT, Holding(RAW_B)});
+  EXPECT_EQ(frame(false).first->button, PAD_BUTTON_B);
+  adapter.report = AdapterReport({Holding(RAW_A), Holding(RAW_B)});
+  std::tie(first, second) = frame(true);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->button, PAD_BUTTON_A);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->button, PAD_BUTTON_B);
+  EXPECT_EQ(frame(false).first->button, PAD_BUTTON_B);
   // One controller, in port 2: it is player 1's and there is no player 2.
   adapter.report = AdapterReport({EMPTY_PORT, Holding(RAW_B)});
   std::tie(first, second) = frame(true);
