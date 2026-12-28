@@ -630,9 +630,31 @@ int PackDevice(PadSource source, int index)
   return (source == PadSource::Gamepad ? 1 << 16 : 0) | (index & 0xffff);
 }
 
+// One local seat's pad from `snapshot`, the app's or Dolphin's own adapter's. In a solo Versus
+// frame (VersusPadScope) the lead's read also takes player 2's pad.
+std::optional<LocalChoice> SelectFromSnapshot(const Snapshot& snapshot, double age_ms, int ordinal,
+                                              bool for_frame)
+{
+  const int count = s_local_count.load(std::memory_order_relaxed);
+  if (s_versus_second && for_frame && ordinal == 0 && count == 1)
+  {
+    // The keyboard is a standard pad whose index can follow P2's. Take both assignments
+    // from one report. With no complete pair, preserve the usual single-controller choice.
+    const auto pair = ChooseLocalPads(snapshot, age_ms, 2);
+    if (pair[0] && pair[1])
+    {
+      *s_versus_second = pair[1]->pad;
+      return pair[0];
+    }
+  }
+  return ChooseLocalPads(snapshot, age_ms, count)[ordinal];
+}
+
 // The pad from the newest snapshot; `for_frame` also records input age.
 std::optional<LocalChoice> Choose(int ordinal, bool for_frame)
 {
+  if (ordinal < 0 || ordinal >= MAX_LOCAL)
+    return std::nullopt;
   std::optional<LocalChoice> choice;
   std::string age_line;
   {
@@ -642,30 +664,12 @@ std::optional<LocalChoice> Choose(int ordinal, bool for_frame)
     {
       double age_ms = 0;
       const std::optional<Snapshot> adapter = AdapterSnapshot(&age_ms);
-      if (!adapter || ordinal < 0 || ordinal >= MAX_LOCAL)
-        return std::nullopt;
-      return ChooseLocalPads(*adapter, age_ms,
-                             s_local_count.load(std::memory_order_relaxed))[ordinal];
+      return adapter ? SelectFromSnapshot(*adapter, age_ms, ordinal, for_frame) : std::nullopt;
     }
     const std::optional<Stream::Cached> cached = s_stream->Latest();
     if (!cached)
       return std::nullopt;
-    if (ordinal < 0 || ordinal >= MAX_LOCAL)
-      return std::nullopt;
-    const int count = s_local_count.load(std::memory_order_relaxed);
-    if (s_versus_second && for_frame && ordinal == 0 && count == 1)
-    {
-      // The keyboard is a standard pad whose index can follow P2's. Take both assignments
-      // from one report. With no complete pair, preserve the usual single-controller choice.
-      const auto pair = ChooseLocalPads(*cached->snapshot, cached->age_ms, 2);
-      if (pair[0] && pair[1])
-      {
-        choice = pair[0];
-        *s_versus_second = pair[1]->pad;
-      }
-    }
-    if (!choice)
-      choice = ChooseLocalPads(*cached->snapshot, cached->age_ms, count)[ordinal];
+    choice = SelectFromSnapshot(*cached->snapshot, cached->age_ms, ordinal, for_frame);
     if (for_frame && ordinal == 0)
       age_line = s_stream->NoteFrame(*cached, choice ? &*choice : nullptr);
   }
