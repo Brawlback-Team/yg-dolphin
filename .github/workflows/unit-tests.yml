@@ -1,4 +1,5 @@
-# Builds the unit tests on Windows and runs them, for every pull request and every push to main.
+# Builds the unit tests on Windows and Linux and runs them, for every pull request and every push to
+# main.
 # Tests that need a Brawl disc, a live server or Tools/orca/room-fix-tests.py skip themselves here.
 name: Unit tests
 
@@ -83,3 +84,70 @@ jobs:
       - name: Run the tests
         timeout-minutes: 20
         run: build/release/x64/Binaries/Tests/tests.exe --gtest_brief=1
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-22.04 # as linux-x64-build.yml, with the same compiler
+    timeout-minutes: 90
+    env:
+      CC: gcc-12
+      CXX: g++-12
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Submodules (all but Qt and FFmpeg-bin, which the tests don't use)
+        run: >-
+          git
+          -c submodule.Externals/Qt.update=none
+          -c submodule.Externals/FFmpeg-bin.update=none
+          submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Packages (the list of linux-x64-build.yml)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ninja-build pkg-config ccache \
+            gcc-12 g++-12 libx11-dev libxi-dev libxext-dev libxrandr-dev libegl-dev libgl-dev \
+            libpulse-dev libasound2-dev libudev-dev libvulkan-dev
+
+      - name: Get the compiler cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-tests-linux-x64-${{ github.sha }}
+          restore-keys: ccache-tests-linux-x64-
+
+      # The bundled libraries, as in the release, not whatever the runner has installed.
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DUSE_SYSTEM_LIBS=OFF
+          -DUSE_SYSTEM_ICONV=ON
+          -DENABLE_QT=OFF
+          -DENCODE_FRAMEDUMPS=OFF
+          -DUSE_RETRO_ACHIEVEMENTS=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build the tests
+        run: cmake --build build --target tests
+
+      # Before the tests, so a failing test doesn't lose it.
+      - name: Save the compiler cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-tests-linux-x64-${{ github.sha }}
+
+      # One run, as on Windows. Not as root: some tests take a file's permissions away.
+      # Left out: four players connecting through TURN, which times out in about 1 of 5 runs on Linux.
+      - name: Run the tests
+        timeout-minutes: 20
+        run: >-
+          build/Binaries/Tests/tests --gtest_brief=1
+          --gtest_filter=-OrcaDirectLink.FourFriendsExerciseAllSixTurnPairs
