@@ -741,10 +741,12 @@ TEST(OrcaSandbox, WithTheLaunchersSwitchTheLocalPadIsDolphinsAdapter)
   using namespace Orca::UX;
   // A controller in the second port, holding A.
   GCAdapter::Report report;
-  report.data[0] = 0x21;
-  const std::array<u8, GCAdapter::REPORT_PORT_SIZE> port{0x10, 1, 0, 128, 128, 128, 128, 0, 0};
-  std::copy(port.begin(), port.end(),
-            report.data.begin() + GCAdapter::REPORT_HEADER_SIZE + GCAdapter::REPORT_PORT_SIZE);
+  report.ports[1] = {.status = GCAdapter::PortReport::STATUS_WIRED,
+                     .buttons_low = 0x01,
+                     .stick_x = 128,
+                     .stick_y = 128,
+                     .substick_x = 128,
+                     .substick_y = 128};
   report.origins.fill({128, 128, 128, 128, 0, 0});
   report.age_ms = 1;
   const bool gate = ControlReference::GetInputGate();

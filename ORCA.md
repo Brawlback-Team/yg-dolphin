@@ -230,10 +230,11 @@ gamepads, and Orca takes the newest snapshot of its stream at each frame boundar
 
 Without the app (no `YOUGAME_STDIO`, `YOUGAME_BRIDGE` or `YOUGAME_TOKEN`, and no sandbox), or with
 `ORCA_DOLPHIN_CONTROLLERS=1`, Dolphin reads the adapter itself and the local controller is the first
-adapter port with a controller in it, through the same mapping and focus rules. A controller's
-neutral position is its first report after it is plugged in. The game doesn't rumble it. On Windows
-the adapter needs the WinUSB driver. With no controller on an adapter, it is port 1 as mapped in
-Dolphin's controller settings.
+adapter port with a controller in it, through the same mapping and focus rules. In local Versus,
+adapter ports 1 and 2 are players 1 and 2; with any other pair of ports only the first controller
+plays. A controller's neutral position is its first report after it is plugged in. The game doesn't
+rumble it. On Windows the adapter needs the WinUSB driver. With no controller on an adapter, it is
+port 1 as mapped in Dolphin's controller settings.
 
 `orca stats` reports the input age: `pa`, the mean age of the newest adapter report when a frame
 reads it (only reads whose pad changed), and `rpf`, adapter reports per frame. Expect a little over
