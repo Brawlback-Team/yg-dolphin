@@ -121,13 +121,21 @@ jobs:
           key: ccache-tests-linux-x64-${{ github.sha }}
           restore-keys: ccache-tests-linux-x64-
 
-      # The bundled libraries, as in the release, not whatever the runner has installed.
+      # The switches of Tools/orca-package-linux.sh that choose libraries: the bundled ones, not
+      # whatever the runner has installed.
       - name: Configure
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DUSE_SYSTEM_LIBS=OFF
           -DUSE_SYSTEM_ICONV=ON
+          -DENABLE_LLVM=OFF
+          -DENABLE_ALSA=OFF
+          -DENABLE_PULSEAUDIO=OFF
+          -DENABLE_BLUEZ=OFF
+          -DENABLE_EVDEV=OFF
+          -DENABLE_HWDB=OFF
+          -DCMAKE_DISABLE_FIND_PACKAGE_LIBUDEV=ON
           -DENABLE_QT=OFF
           -DENCODE_FRAMEDUMPS=OFF
           -DUSE_RETRO_ACHIEVEMENTS=OFF
@@ -145,9 +153,6 @@ jobs:
           key: ccache-tests-linux-x64-${{ github.sha }}
 
       # One run, as on Windows. Not as root: some tests take a file's permissions away.
-      # Left out: four players connecting through TURN, which times out in about 1 of 5 runs on Linux.
       - name: Run the tests
         timeout-minutes: 20
-        run: >-
-          build/Binaries/Tests/tests --gtest_brief=1
-          --gtest_filter=-OrcaDirectLink.FourFriendsExerciseAllSixTurnPairs
+        run: build/Binaries/Tests/tests --gtest_brief=1
