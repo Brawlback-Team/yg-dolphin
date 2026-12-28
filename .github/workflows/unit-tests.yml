@@ -1,5 +1,5 @@
-# Builds the unit tests on Windows and Linux and runs them, for every pull request and every push to
-# main.
+# Builds the unit tests on Windows, Linux and macOS and runs them, for every pull request and every
+# push to main.
 # Tests that need a Brawl disc, a live server or Tools/orca/room-fix-tests.py skip themselves here.
 name: Unit tests
 
@@ -153,6 +153,73 @@ jobs:
           key: ccache-tests-linux-x64-${{ github.sha }}
 
       # One run, as on Windows. Not as root: some tests take a file's permissions away.
+      - name: Run the tests
+        timeout-minutes: 20
+        run: build/Binaries/Tests/tests --gtest_brief=1
+
+  macos:
+    name: macOS
+    runs-on: macos-26 # Apple silicon, as macos-build.yml
+    timeout-minutes: 90
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Submodules (all but Qt and FFmpeg-bin, which the tests don't use)
+        run: >-
+          git
+          -c submodule.Externals/Qt.update=none
+          -c submodule.Externals/FFmpeg-bin.update=none
+          submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Tools
+        run: |
+          for tool in ninja ccache; do
+            command -v "$tool" || brew install "$tool"
+          done
+
+      - name: Get the compiler cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-tests-macos-arm64-${{ github.sha }}
+          restore-keys: ccache-tests-macos-arm64-
+
+      # The switches of Tools/orca-package-macos.sh that choose the system and libraries.
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DENABLE_QT=OFF
+          -DENCODE_FRAMEDUMPS=OFF
+          -DUSE_RETRO_ACHIEVEMENTS=OFF
+          -DUSE_SYSTEM_LIBS=OFF
+          -DUSE_SYSTEM_ICONV=ON
+          -DENABLE_LLVM=OFF
+          -DENABLE_VULKAN=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache
+          -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build the tests
+        run: cmake --build build --target tests
+
+      # Before the tests, so a failing test doesn't lose it.
+      - name: Save the compiler cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-tests-macos-arm64-${{ github.sha }}
+
+      # One run, as on Windows.
       - name: Run the tests
         timeout-minutes: 20
         run: build/Binaries/Tests/tests --gtest_brief=1
