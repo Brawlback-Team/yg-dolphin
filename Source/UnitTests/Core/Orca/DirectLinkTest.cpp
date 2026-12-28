@@ -734,12 +734,19 @@ namespace
 {
 struct LocalTurn
 {
-  const int port = OrcaTestTurnStart("127.0.0.1");
+  // Not the players' address: a TURN permission covers a whole IP address, so on theirs a pair can
+  // also find a direct path. macOS has only 127.0.0.1 unless another one is added.
+#ifdef __APPLE__
+  static constexpr const char* ADDRESS = "127.0.0.1";
+#else
+  static constexpr const char* ADDRESS = "127.0.0.2";
+#endif
+  const int port = OrcaTestTurnStart(ADDRESS);
   ~LocalTurn() { OrcaTestTurnStop(); }
 
   void Configure(DirectOptions& options) const
   {
-    options.ice.turn_host = "127.0.0.1";
+    options.ice.turn_host = ADDRESS;
     options.ice.turn_port = static_cast<u16>(port);
     options.ice.turn_user = "orca-fixture";
     options.ice.turn_pass = "orca-fixture-only";
