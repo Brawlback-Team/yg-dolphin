@@ -100,10 +100,25 @@ User folders:
 
 ## Project+ offline
 
-Download the **official Project+ v3.2 netplay files** from the Project+ project's release.
-Keep its `Project+ Netplay Launcher.dol` and matching `sd.raw` side by side. YG Dolphin's
-`PPLUS32` profile requires those exact official files and your Brawl disc. A different Project+
-version or an edited card needs its own local pack.
+Use your Brawl disc and the official Project+ netplay files. Select `PPLUS32` for 3.2
+or `PPLUS321` for 3.2.1b. The examples below use 3.2.
+
+You can keep a folder named `sd` next to `Project+ Netplay Launcher.dol`. Put the entire
+card in that folder, including `Project+/` and any files at the card root. To extract an
+existing release once, run this from the source checkout with a new destination folder.
+
+```sh
+python3 Tools/orca/mods/fatread.py "/Games/pplus/sd.raw" "/Games/pplus/sd"
+```
+
+If both exist, the launcher uses `sd.raw` first. Move the image out of the launcher folder
+or set `ORCA_SD_FOLDER=/Games/pplus/sd` to select the folder explicitly. YG Dolphin checks
+the files at startup and serves them read-only without creating another image. Keep the
+folder unchanged until the game closes. The files themselves still take about 2 GB.
+
+Both players should use the same release and card format. The original image and the folder
+present different FAT metadata, so they get different compatibility keys. Edited files need
+a local pack.
 
 On Mac, place this `orca-launch.ini` next to **YG Dolphin.app**, with the official launcher
 and card in a `pplus` folder beside the app:
@@ -185,10 +200,10 @@ A Windows source build calls the executable `DolphinNoGUI.exe`; use it in place 
 `yg-dolphin.exe` in the command above. `--pack` enables the session on both platforms.
 
 For a launcher pack, pass its launcher with `-e` and your Brawl disc with
-`-C "Dolphin.Core.DefaultISO=<disc path>"`. A tree pack containing `sd/` also needs
-`ORCA_SD_CACHE` set to a writable folder for the generated card. The pack's manifest still
-has to meet the engine's format, file and version requirements. Invalid packs stop with a
-reason; they do not silently start plain Brawl.
+`-C "Dolphin.Core.DefaultISO=<disc path>"`. Tree packs read the files listed under `sd/`
+directly. Set `ORCA_SD_CACHE` to a writable directory only if you want to cache the generated
+image on disk. The pack must meet the engine's format, file and version requirements. Invalid
+packs stop with a reason.
 
 A successful selection prints the folder's name to stdout (the boot log keeps the full path):
 

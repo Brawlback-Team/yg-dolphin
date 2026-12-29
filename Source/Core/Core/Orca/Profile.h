@@ -37,6 +37,7 @@ namespace BootAudit
 {
 class Audit;
 }
+class FolderSD;
 struct Profile
 {
   // The profile's name: the disc's game ID for a disc profile (RSBE01), or the ORCA_PROFILE name
@@ -83,14 +84,16 @@ struct Profile
   std::string launcher_hash;
   std::optional<u64> launcher_size;
   std::string disc;
-  // The SD card image the loader reads its files from, next to the loader, and its XXH3-128 hash. A
-  // session opens it read-only.
+  // The image next to the loader and its expected XXH3-128. A verified folder replaces
+  // the hash at boot with that of the logical card, so only identical layouts share a key.
   std::string sd_image;
   std::string sd_image_hash;
   std::optional<u64> sd_image_size;
   // Set at boot: the image's full path, which the session forces as the read-only SD card path.
   // A legacy launcher's audit must pass before going online. The key uses the expected hash.
   std::string sd_image_path;
+  // An alternative to a file. IOS keeps this verified sector layout across rollback loads.
+  std::shared_ptr<FolderSD> folder_sd;
   // Host-only verification of a legacy launcher's files. Expected hashes above remain the key.
   std::shared_ptr<BootAudit::Audit> boot_audit;
   // The title whose save seeds the session NAND (default: the booted title's own).
@@ -269,8 +272,8 @@ std::optional<Profile> LoadModProfile(const std::string& dir, std::string* error
 std::optional<Profile> LoadFlatProfile(const Mod::FlatBundle& bundle, std::string* error);
 // Mod mode's boot checks: a loader boot runs exactly the bundle's launcher with the mod's disc in the
 // drive (`default_disc`); a disc boot (`executable_path` null) runs the mod's disc (`boot_game_id`,
-// `boot_revision`); `wrong_disc` says a refusal was the disc's. A mod with an SD card gets its image built or reused (ORCA_SD_CACHE), and
-// `profile->sd_image_path` names it.
+// `boot_revision`); `wrong_disc` says a refusal was the disc's. Tree cards use folder_sd unless
+// ORCA_SD_CACHE requests a cached image. File-backed cards use sd_image_path.
 bool PrepareModBoot(Profile* profile, const std::string* executable_path,
                     const std::string& default_disc, const std::string& boot_game_id,
                     u16 boot_revision, std::string* error, bool* wrong_disc);
@@ -288,10 +291,9 @@ std::string HashFile(const std::string& path, const std::atomic<bool>* stop = nu
 // image. The app opens the disc before every run but never reads it, so a crash report needs this.
 std::string DiscOpenProblem(const std::string& disc_path);
 
-// A launcher profile's boot checks: the disc must match, and a worker verifies the loader and SD
-// image. Cache misses wait for verification; hits can boot offline while the full audit runs.
-// Sets sd_image_path and boot_audit. Online start must await the audit; failures retain the old
-// profile refusal. On a synchronous failure, error says why.
+// A launcher profile verifies the disc and any folder card before boot. The boot audit verifies
+// the loader and any raw image. Cache hits may boot offline while that audit runs. Online start
+// must await it. Sets sd_image_path or folder_sd and boot_audit.
 bool PrepareLauncherBoot(Profile* profile, const std::string& executable_path,
                          const std::string& disc_path, std::string* error);
 

@@ -27,6 +27,7 @@
 #include "Core/Orca/BootPhase.h"
 #include "Core/Orca/Bundle.h"
 #include "Core/Orca/Disc.h"
+#include "Core/Orca/FolderSD.h"
 #include "Core/Orca/Profile.h"
 #include "Core/Orca/SafeJson.h"
 #include "Core/Orca/UX/GamePatches.h"
@@ -1166,6 +1167,29 @@ bool BuildSdImage(std::span<const SdSource> files, u64 bytes, const std::string&
   return Common::BuildSDImageFromFiles(list, bytes, out_path, error, cluster_bytes, fats);
 }
 
+static std::optional<std::vector<Common::SDImageFile>> SdFiles(const ModInfo& mod,
+                                                               std::string* error)
+{
+  std::vector<Common::SDImageFile> files;
+  for (const TreeFile* f : mod.tree.Under("sd/"))
+  {
+    std::string why;
+    if (!CheckLocalPackFile(mod.dir, f->path, &why))
+    {
+      *error = fmt::format("Orca mod: {} {}", f->path, why);
+      return std::nullopt;
+    }
+    files.push_back({f->path.substr(3), mod.dir + f->path, f->bytes});
+    // The tree's sizes were checked at load; checked again here, as the bytes go in.
+    if (File::GetSize(files.back().source_path) != f->bytes)
+    {
+      *error = fmt::format("Orca mod: {} is not the size tree.json names", f->path);
+      return std::nullopt;
+    }
+  }
+  return files;
+}
+
 std::optional<SdImage> PrepareSdImage(const ModInfo& mod, const std::string& cache_dir,
                                       std::string* error)
 {
@@ -1209,30 +1233,16 @@ std::optional<SdImage> PrepareSdImage(const ModInfo& mod, const std::string& cac
   }
   if (image.hash.empty())
   {
-    std::vector<SdSource> files;
-    for (const TreeFile* f : mod.tree.Under("sd/"))
-    {
-      std::string why;
-      if (!CheckLocalPackFile(mod.dir, f->path, &why))
-      {
-        *error = fmt::format("Orca mod: {} {}", f->path, why);
-        return std::nullopt;
-      }
-      files.push_back({f->path.substr(3), mod.dir + f->path, f->bytes});
-      // The tree's sizes were checked at load; checked again here, as the bytes go in.
-      if (File::GetSize(files.back().source_path) != f->bytes)
-      {
-        *error = fmt::format("Orca mod: {} is not the size tree.json names", f->path);
-        return std::nullopt;
-      }
-    }
+    const auto files = SdFiles(mod, error);
+    if (!files)
+      return std::nullopt;
     const auto start = std::chrono::steady_clock::now();
     std::string why;
     File::Delete(note, File::IfAbsentBehavior::NoConsoleWarning);
     // Built under this process's own name (two Orcas sharing the cache may build the same card),
     // then hashed and moved into place, its hash recorded last.
     const std::string building = fmt::format("{}.{:016x}.part", image.path, ProcessId());
-    if (!BuildSdImage(files, bytes, building, &why, cluster, fats))
+    if (!Common::BuildSDImageFromFiles(*files, bytes, building, &why, cluster, fats))
     {
       File::Delete(building, File::IfAbsentBehavior::NoConsoleWarning);
       *error = fmt::format("Orca mod: couldn't build the SD card: {}", why);
@@ -1250,7 +1260,7 @@ std::optional<SdImage> PrepareSdImage(const ModInfo& mod, const std::string& cac
     }
     image.built = true;
     NOTICE_LOG_FMT(BOOT, "Orca mod: built the SD card ({} files, {} bytes) in {} ms: {}",
-                   files.size(), bytes,
+                   files->size(), bytes,
                    std::chrono::duration_cast<std::chrono::milliseconds>(
                        std::chrono::steady_clock::now() - start)
                        .count(),
@@ -1807,15 +1817,27 @@ bool PrepareModBoot(Profile* profile, const std::string* executable_path,
   }
   else if (m.sd_bytes)
   {
-    const std::optional<Mod::SdImage> image =
-        Mod::PrepareSdImage(mod, GetEnv("ORCA_SD_CACHE"), error);
-    if (!image)
-      return false;
-    // The session's config layer points the SD card at this image, read-only (writes and folder
-    // sync are forced off), as for a legacy launcher profile's sd.raw.
-    profile->sd_image_path = image->path;
-    profile->sd_image_hash = image->hash;
-    mod.sd_image_hash = image->hash;
+    const std::string cache = GetEnv("ORCA_SD_CACHE");
+    if (cache.empty())
+    {
+      const auto files = Mod::SdFiles(mod, error);
+      if (!files)
+        return false;
+      profile->folder_sd =
+          FolderSD::Build(*files, *m.sd_bytes, m.sd_cluster_bytes, m.sd_fats, error);
+      if (!profile->folder_sd)
+        return false;
+      profile->sd_image_hash = profile->folder_sd->Hash();
+    }
+    else
+    {
+      const auto image = Mod::PrepareSdImage(mod, cache, error);
+      if (!image)
+        return false;
+      profile->sd_image_path = image->path;
+      profile->sd_image_hash = image->hash;
+    }
+    mod.sd_image_hash = profile->sd_image_hash;
   }
   // A tree image is hashed in full even when the image itself was reused.
   if (!mod.flat && (m.sd_bytes || !m.launcher.empty()))

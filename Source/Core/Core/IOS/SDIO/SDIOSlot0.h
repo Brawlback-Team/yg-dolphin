@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <string>
 
 #include "Common/CommonTypes.h"
@@ -15,6 +16,11 @@
 #include "Core/IOS/IOS.h"
 
 class PointerWrap;
+
+namespace Orca
+{
+class FolderSD;
+}
 
 namespace IOS::HLE
 {
@@ -143,6 +149,7 @@ private:
   s32 ExecuteCommand(const Request& request, u32 buffer_in, u32 buffer_in_size, u32 rw_buffer,
                      u32 rw_buffer_size, u32 buffer_out, u32 buffer_out_size);
   void OpenInternal();
+  u64 CardSize() const;
 
   u32 GetOCRegister() const;
 
@@ -168,6 +175,7 @@ private:
   std::array<u32, 0x200 / sizeof(u32)> m_registers{};
 
   File::IOFile m_card;
+  std::shared_ptr<Orca::FolderSD> m_folder_card;
 
   CPUThreadConfigCallback::ConfigChangedCallbackID m_config_callback_id;
   bool m_sd_card_inserted = false;

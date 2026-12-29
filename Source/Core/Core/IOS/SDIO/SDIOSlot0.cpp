@@ -20,7 +20,9 @@
 #include "Core/HW/Memmap.h"
 #include "Core/IOS/IOS.h"
 #include "Core/IOS/VersionInfo.h"
+#include "Core/Orca/FolderSD.h"
 #include "Core/Orca/Profile.h"
+#include "Core/Orca/Status.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/System.h"
 
@@ -56,9 +58,8 @@ void SDIOSlot0Device::RefreshConfig()
 void SDIOSlot0Device::DoState(PointerWrap& p)
 {
   Device::DoState(p);
-  // Orca: a rollback load keeps the session's card open rather than reopening it by path (the path
-  // is the verified image, and the file must not be swapped mid-session).
-  if (p.IsReadMode() && !(Orca::SessionActive() && m_card.IsOpen()))
+  // A rollback keeps the verified SD card. Its backing store is host state.
+  if (p.IsReadMode() && !(Orca::SessionActive() && (m_card.IsOpen() || m_folder_card)))
   {
     OpenInternal();
   }
@@ -88,16 +89,27 @@ void SDIOSlot0Device::EventNotify()
   }
 }
 
+u64 SDIOSlot0Device::CardSize() const
+{
+  return m_folder_card ? m_folder_card->Size() : m_card.GetSize();
+}
+
 void SDIOSlot0Device::OpenInternal()
 {
+  if (m_card.IsOpen())
+    m_card.Close();
+  m_folder_card.reset();
   const std::string filename = File::GetUserPath(F_WIISDCARDIMAGE_IDX);
-  // Orca: a session without a card opens none (not the player's own); a session's card is a
-  // verified image it must never change (writes are refused), and a missing one is an error, not a
-  // reason to make a blank card.
+  // A session may only open its own verified card. Never create a blank one for it.
   if (Orca::SessionActive() && !Config::Get(Config::MAIN_WII_SD_CARD))
     return;
   if (Orca::SessionActive() && !Config::Get(Config::MAIN_ALLOW_SD_WRITES))
   {
+    if (const auto* profile = Orca::ActiveProfile(); profile && profile->folder_sd)
+    {
+      m_folder_card = profile->folder_sd;
+      return;
+    }
     m_card.Open(filename, "rb");
     if (!m_card)
       ERROR_LOG_FMT(IOS_SD, "Orca: could not open the session's SD card image {}", filename);
@@ -133,6 +145,7 @@ std::optional<IPCReply> SDIOSlot0Device::Open(const OpenRequest& request)
 std::optional<IPCReply> SDIOSlot0Device::Close(u32 fd)
 {
   m_card.Close();
+  m_folder_card.reset();
   m_block_length = 0;
   m_bus_width = 0;
 
@@ -301,13 +314,29 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
     const u32 size = req.bsize * req.blocks;
     const u64 address = GetAddressFromRequest(req.arg);
 
-    if (!m_card.Seek(address, File::SeekOrigin::Begin))
+    if (!m_folder_card && !m_card.Seek(address, File::SeekOrigin::Begin))
       ERROR_LOG_FMT(IOS_SD, "Seek failed");
 
     u8* const buffer = memory.GetPointerForRange(req.addr, size);
     // Guest RAM, which the read() under fread fills without faulting.
     Rollback::Cow::PrepareHostWrite(buffer, buffer ? size : 0);
-    if (m_card.ReadBytes(buffer, size))
+    if (m_folder_card)
+    {
+      if (!buffer || u64{req.bsize} * req.blocks != size || address > CardSize() ||
+          size > CardSize() - address)
+      {
+        ret = RET_FAIL;
+      }
+      else if (!m_folder_card->Read(address, {buffer, size}))
+      {
+        // Continuing with different SD bytes on one peer would invalidate the session.
+        Orca::Status::Error("profile",
+                            "The SD folder changed or could not be read. Restart the game.");
+        Core::QueueHostJob([](Core::System& system) { Core::Stop(system); });
+        ret = RET_FAIL;
+      }
+    }
+    else if (m_card.ReadBytes(buffer, size))
     {
       DEBUG_LOG_FMT(IOS_SD, "Outbuffer size {} got {}", rw_buffer_size, size);
     }
@@ -328,7 +357,7 @@ s32 SDIOSlot0Device::ExecuteCommand(const Request& request, u32 buffer_in, u32 b
     INFO_LOG_FMT(IOS_SD, "{}Write {} Block(s) from {:#010x} bsize {} to offset {:#010x}!",
                  req.isDMA ? "DMA " : "", req.blocks, req.addr, req.bsize, req.arg);
 
-    if (!Config::Get(Config::MAIN_ALLOW_SD_WRITES))
+    if (m_folder_card || !Config::Get(Config::MAIN_ALLOW_SD_WRITES))
     {
       ERROR_LOG_FMT(IOS_SD, "Write attempted while locked.");
       ret = RET_LOCKED;
@@ -489,7 +518,7 @@ std::optional<IPCReply> SDIOSlot0Device::SendCommand(const IOCtlRequest& request
 IPCReply SDIOSlot0Device::GetStatus(const IOCtlRequest& request)
 {
   // Since IOS does the SD initialization itself, we just say we're always initialized.
-  if (m_card.GetSize() <= SDSC_MAX_SIZE)
+  if (CardSize() <= SDSC_MAX_SIZE)
   {
     // No further initialization required.
     m_status |= CARD_INITIALIZED;
@@ -566,7 +595,7 @@ u32 SDIOSlot0Device::GetOCRegister() const
 
 std::array<u32, 4> SDIOSlot0Device::GetCSDv1() const
 {
-  u64 size = m_card.GetSize();
+  u64 size = CardSize();
 
   // 512 bytes/sector. A 2GB card should only ever have to bump this up to 10
   u32 read_bl_len = 9;
@@ -656,7 +685,7 @@ std::array<u32, 4> SDIOSlot0Device::GetCSDv1() const
 
 std::array<u32, 4> SDIOSlot0Device::GetCSDv2() const
 {
-  const u64 size = m_card.GetSize();
+  const u64 size = CardSize();
 
   if (size % (512 * 1024) != 0)
     WARN_LOG_FMT(IOS_SD, "SDHC Card size cannot be divided by 1024 * 512");

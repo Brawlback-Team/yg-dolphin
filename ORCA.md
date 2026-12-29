@@ -205,8 +205,14 @@ keyboard and the first SDL gamepad of any model.
 A mod that boots through its own loader runs from a launcher profile (`ORCA_PROFILE`;
 `Data/Sys/Orca/PPLUS32.ini` is Project+ v3.2). The session boots the loader (`-e <launcher.dol>`)
 with the disc as Dolphin's default disc, and refuses unless the loader, the disc's ID and revision
-and the SD card image next to the loader match the profile (XXH3-128). The SD image is opened
-read-only. The profile also names the save that seeds the session NAND, the game's title, and its
+and the read-only SD card match the profile (XXH3-128). Project+ 3.2 and 3.2.1b use
+`ORCA_SD_FOLDER` when set. Otherwise the loader looks beside itself for `sd.raw` and falls
+back to `sd/` if the image is absent. The folder contains every file from the card root.
+`FolderSD` checks the full deterministic layout against a separate hash for each release.
+The key includes the hash of the actual layout so that players using different FAT metadata
+cannot match. See [the standalone guide](docs/PLAY-STANDALONE.md#project-offline) for extraction.
+
+The profile also names the save that seeds the session NAND, the game's title, and its
 game patches. None of a mod's files are in this repository; the player downloads the official
 release.
 
@@ -249,7 +255,7 @@ only by `LoadModProfile` and `LoadFlatProfile`, or on `Mod::Requested()`).
 | Variable | Meaning |
 |---|---|
 | `ORCA_MOD_DIR` | The run folder: `mod.json`, `tree.json`, the launcher, `sd/...`, `orca/patches/*.patches`, `orca/textures/`, `orca/jitwarm`. Mod mode. `ORCA_PROFILE` is ignored. |
-| `ORCA_SD_CACHE` | Where a mod's SD image is built (required when `mod.json` has `sd`). |
+| `ORCA_SD_CACHE` | Optional directory for an on-disk image of a tree pack. Unset to read the files directly. |
 | `ORCA_DISC_SHA1` | The dump's canonical SHA-1, in the key (`-` when unset in mod mode; legacy's key mixes it in too). |
 
 - **`mod.json`** (`Core/Orca/Mod.cpp` `ParseManifest`, `Tools/orca/mods/mod.schema.json` for the
@@ -267,13 +273,19 @@ only by `LoadModProfile` and `LoadFlatProfile`, or on `Mod::Requested()`).
   spaces, Windows device names or `<>:"\|?*`. `tree` must be the contract's hash of the list
   (`Tools/orca/mods/tree-hash-vector.json`, the vector the app and site share). Every file must be
   there at its size; `mod.json`, the launcher and `orca/patches/*` also at their sha256.
-- **The SD card** is built from exactly the tree's `sd/` files (`Common::BuildSDImageFromFiles`:
-  FatFsUtil's FAT32 format, the tree sorted, FAT times zero) at `sd.bytes` (a multiple of 32 KiB, 64
-  MiB to 2 GiB, so SDSC), into `ORCA_SD_CACHE/<sdTreeHash>-fat2.raw` (sha256 of `bytes=<n> cluster=<c> fats=<f>` and the
-  `sd/` lines) under a temporary name, then renamed, with its XXH3-128 in a `.xxh3` note. It is
-  reused while it hashes as its note says (a damaged one is rebuilt), the newest two are kept, and
-  it is mounted exactly like a legacy `sd.raw` (read-only, writes and folder sync forced off). Its
-  hash is `sd=` in the key.
+- **The SD card** uses exactly the files under `sd/` listed in `tree.json`. Both backends
+  use FatFs with sorted names, zero timestamps and the same geometry. The card size is
+  `sd.bytes` (64 MiB to 2 GiB in 32 KiB increments). Writes and Dolphin folder sync stay off.
+  The complete card's XXH3-128 is `sd=` in the key.
+  - By default `FolderSD` keeps FAT metadata in memory and maps data sectors to host files.
+    It reads the whole logical card at startup, retaining fingerprints for each 64 KiB page.
+    Pages that hold three or more files stay in memory (at most 64 MiB), so loading does not
+    open each small file again. A 2 MiB cache holds other verified data. Each refill must match
+    the boot fingerprint or the session stops. Rollback uses the same layout and verified bytes.
+  - Setting `ORCA_SD_CACHE` stores the same bytes at `<sdTreeHash>-fat2.raw` in that directory.
+    The filename uses the SHA-256 of the geometry and the `sd/` tree lines. The cache publishes
+    each image by rename, records its hash in a `.xxh3` file, checks it before reuse and keeps
+    the newest two images.
 - **The key**: `orca2:<xxh3>` over `orca2|<commit>|api=1|tree=<treeHash>|sd=<image or ->|disc=<sha1 or
   ->|`, the forced settings (the card's switch, then `forced`), the universal settings, `|ux=`. The
   player's `User/GameSettings` INIs never load in mod mode (`GameConfigLoader`). `orca2:` is the
@@ -368,7 +380,7 @@ only by `LoadModProfile` and `LoadFlatProfile`, or on `Mod::Requested()`).
 Launch (what the desktop app does with `YOUGAME_ORCA_DEV_MOD=<folder>`):
 
 ```bash
-ORCA_SESSION=1 ORCA_MOD_DIR=<run folder> ORCA_SD_CACHE=<cache> [ORCA_DISC_SHA1=<sha1>] \
+ORCA_SESSION=1 ORCA_MOD_DIR=<run folder> [ORCA_SD_CACHE=<cache>] [ORCA_DISC_SHA1=<sha1>] \
   dolphin-emu-nogui -p headless -u <user> -v Null -e <disc>                       # no launcher
   ... -C Dolphin.Core.DefaultISO=<disc> -e <run folder>/launcher.dol                # mod.json "launcher"
 ```

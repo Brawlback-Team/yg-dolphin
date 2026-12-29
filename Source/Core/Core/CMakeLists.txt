@@ -562,6 +562,8 @@ add_library(core
   Orca/LocalStore.h
   Orca/Bundle.cpp
   Orca/Bundle.h
+  Orca/FolderSD.cpp
+  Orca/FolderSD.h
   Orca/Mod.cpp
   Orca/Mod.h
   Orca/Music.cpp
