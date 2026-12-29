@@ -31,6 +31,7 @@ add_dolphin_test(OrcaStatusTest Orca/StatusTest.cpp Orca/BootMemoryTest.cpp)
 if(NOT MSVC)
   set_property(SOURCE Orca/BootMemoryTest.cpp APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
+add_dolphin_test(OrcaRoomSiteTest Orca/RoomSiteTest.cpp)
 add_dolphin_test(OrcaRoomTest Orca/RoomTest.cpp Orca/OfflineReplayTest.cpp)
 # RoomTest.cpp has more sections than MSVC's default object format allows (C1128).
 if(MSVC)

@@ -949,6 +949,14 @@ set_source_files_properties(Orca/Bundle.cpp PROPERTIES COMPILE_DEFINITIONS "${OR
 # The running version a mod.json's engine.minOrca is checked against (Mod::EngineVersion).
 set_source_files_properties(Orca/Mod.cpp PROPERTIES COMPILE_DEFINITIONS
                             "ORCA_ENGINE_VERSION=\"${ORCA_VERSION}\"")
+# A room server besides YouGame's that this build may use (Orca/Session/YouGameRoom.cpp): one exact
+# https address without a port or path, which serves the tickets, the rooms and the watch links.
+set(ORCA_ROOM_SITE "" CACHE STRING "Our own room server, https://<host>; empty: YouGame's only")
+if(ORCA_ROOM_SITE AND NOT ORCA_ROOM_SITE MATCHES "^https://[a-z0-9-]+(\\.[a-z0-9-]+)+$")
+  message(FATAL_ERROR "ORCA_ROOM_SITE must be https://<lowercase host>, no port or path, not ${ORCA_ROOM_SITE}")
+endif()
+set_source_files_properties(Orca/Session/YouGameRoom.cpp PROPERTIES COMPILE_DEFINITIONS
+                            "ORCA_ROOM_SITE=\"${ORCA_ROOM_SITE}\"")
 # Orca data compiled in byte for byte (Engine/Ruleset.cpp, Games/Brawl/Rulesets.cpp): the ruleset
 # schema and the builtin module's rulesets, each written as a list of char literals that a source
 # file includes. Changing one of them re-runs CMake.

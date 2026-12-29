@@ -844,11 +844,26 @@ bool ValidRoomCode(const std::string& code)
                      [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
 }
 
+// The build's own room server (CMake ORCA_ROOM_SITE), empty for none.
+static std::string s_own_room_site = ORCA_ROOM_SITE;
+
+std::string SetOwnRoomSiteForTest(std::string site)
+{
+  return std::exchange(s_own_room_site, std::move(site));
+}
+
+static bool IsOwnRoomSite(const std::string& origin)
+{
+  return !s_own_room_site.empty() && origin == s_own_room_site;
+}
+
 std::string ConfiguredRoomSite(std::string site, bool dev)
 {
   if (site.ends_with('/'))
     site.pop_back();
   if (dev && LoopbackBridge(site))
+    return site;
+  if (IsOwnRoomSite(site))
     return site;
   if (site == "https://yougame.co")
     return site;
@@ -868,9 +883,12 @@ std::string ConfiguredRoomSite(std::string site, bool dev)
   return site;
 }
 
-// Only the desktop broker's named Workers can serve an app-supplied watch URL.
+// Only the desktop broker's named Workers and the build's own server can serve an app-supplied
+// watch URL.
 std::string RoomWorkerSite(const std::string& origin)
 {
+  if (IsOwnRoomSite(origin))
+    return origin;
   if (origin == "https://rooms.yougame.co")
     return "https://yougame.co";
   if (origin == "https://rooms-staging.yougame.co" ||
