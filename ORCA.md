@@ -279,8 +279,9 @@ only by `LoadModProfile` and `LoadFlatProfile`, or on `Mod::Requested()`).
   The complete card's XXH3-128 is `sd=` in the key.
   - By default `FolderSD` keeps FAT metadata in memory and maps data sectors to host files.
     It reads the whole logical card at startup, retaining fingerprints for each 64 KiB page.
-    A 2 MiB cache holds verified data. Each refill must match the boot fingerprint or the
-    session stops. Rollback uses the same layout and verified bytes.
+    Pages that hold three or more files stay in memory (at most 64 MiB), so loading does not
+    open each small file again. A 2 MiB cache holds other verified data. Each refill must match
+    the boot fingerprint or the session stops. Rollback uses the same layout and verified bytes.
   - Setting `ORCA_SD_CACHE` stores the same bytes at `<sdTreeHash>-fat2.raw` in that directory.
     The filename uses the SHA-256 of the geometry and the `sd/` tree lines. The cache publishes
     each image by rename, records its hash in a `.xxh3` file, checks it before reuse and keeps

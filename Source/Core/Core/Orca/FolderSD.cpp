@@ -32,6 +32,11 @@ namespace
 constexpr size_t SECTOR = 512;
 constexpr size_t PAGE = 64 * 1024;
 constexpr size_t CACHE_PAGES = 32;
+// Refilling a page opens every file in it, which showed as waits of up to 15 ms on loading screens.
+// The boot check reads all pages anyway, so keep those that hold this many files (12 MB for
+// Project+), up to a limit for a pack with thousands of tiny files.
+constexpr int KEEP_FROM_FILES = 3;
+constexpr size_t KEEP_MAX_PAGES = (64 << 20) / PAGE;
 
 // The legacy INIs pin the official raw images. Their FAT timestamps and directory order
 // differ from a deterministic pack of exactly the same files. Pin both layouts separately.
@@ -112,6 +117,21 @@ struct FolderSD::Impl final : Common::FatFsCallbacks
     File::IOFile file;
   };
 
+  // Pages with many small files, by offset, as the boot check read them.
+  std::map<u64, std::vector<u8>> kept_pages;
+
+  int FilesInPage(u64 offset) const
+  {
+    int count = 0;
+    for (auto it = std::ranges::upper_bound(files, offset, {},
+                                            [](const auto& f) { return f.offset + f.size; });
+         it != files.end() && it->offset < offset + PAGE; ++it)
+    {
+      ++count;
+    }
+    return count;
+  }
+
   bool FillPage(u64 offset, std::span<u8> out, Reader& reader) const
   {
     ReadMetadata(offset, out);
@@ -161,6 +181,8 @@ struct FolderSD::Impl final : Common::FatFsCallbacks
         return false;
       page_hashes.push_back(XXH3_128bits(data.data(), data.size()));
       XXH3_128bits_update(state, data.data(), data.size());
+      if (kept_pages.size() < KEEP_MAX_PAGES && FilesInPage(offset) >= KEEP_FROM_FILES)
+        kept_pages.emplace(offset, std::vector<u8>(data.begin(), data.end()));
     }
     const auto digest = XXH3_128bits_digest(state);
     hash = fmt::format("{:016x}{:016x}", digest.high64, digest.low64);
@@ -192,6 +214,15 @@ bool FolderSD::Read(u64 offset, std::span<u8> out)
   {
     const u64 index = offset / PAGE;
     const u64 start = index * PAGE;
+    if (const auto kept = m_impl->kept_pages.find(start); kept != m_impl->kept_pages.end())
+    {
+      const size_t at = static_cast<size_t>(offset - start);
+      const size_t n = std::min(out.size(), kept->second.size() - at);
+      std::memcpy(out.data(), kept->second.data() + at, n);
+      offset += n;
+      out = out.subspan(n);
+      continue;
+    }
     auto& page = m_impl->cache[index % CACHE_PAGES];
     if (page.offset != start)
     {

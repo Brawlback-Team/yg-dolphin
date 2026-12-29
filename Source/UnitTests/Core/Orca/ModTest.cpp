@@ -939,6 +939,38 @@ TEST(OrcaMod, FolderSDMatchesEveryByteOfThePackedCard)
   EXPECT_FALSE(Orca::FolderSD::Build(files, size, 0, 1, &error));
 }
 
+TEST(OrcaMod, FolderSDServesSmallFilesFromMemory)
+{
+  const std::string dir = File::CreateTempDir() + "/";
+  Common::ScopeGuard cleanup([&] { File::DeleteDirRecursively(dir); });
+  std::vector<Common::SDImageFile> files;
+  for (const std::string name : {"a", "b", "c"})
+  {
+    ASSERT_TRUE(File::WriteStringToFile(dir + name, "small " + name));
+    files.push_back({name, dir + name, 7});
+  }
+  ASSERT_TRUE(File::WriteStringToFile(dir + "large", std::string(200000, 'x')));
+  files.push_back({"z", dir + "large", 200000});
+  constexpr u64 size = 64 << 20;
+  std::string error;
+  ASSERT_TRUE(Common::BuildSDImageFromFiles(files, size, dir + "ref.raw", &error)) << error;
+  std::string bytes;
+  ASSERT_TRUE(File::ReadFileToString(dir + "ref.raw", bytes));
+  const auto card = Orca::FolderSD::Build(files, size, 0, 1, &error);
+  ASSERT_TRUE(card) << error;
+  // The boot check read them. A session must not open each of them again.
+  for (const std::string name : {"a", "b", "c", "large"})
+    ASSERT_TRUE(File::Delete(dir + name));
+  std::array<u8, 7> data{};
+  for (const std::string name : {"a", "b", "c"})
+  {
+    ASSERT_TRUE(card->Read(bytes.find("small " + name), data)) << name;
+    EXPECT_EQ(std::string(data.begin(), data.end()), "small " + name);
+  }
+  // A large file still comes from the folder.
+  EXPECT_FALSE(card->Read(bytes.find(std::string(1000, 'x')) + 100000, data));
+}
+
 TEST(OrcaMod, ProjectPlusFolderRequiresAnApprovedLayout)
 {
   const std::string dir = File::CreateTempDir() + "/";
