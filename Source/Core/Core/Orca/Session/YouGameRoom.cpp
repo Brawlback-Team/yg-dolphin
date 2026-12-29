@@ -7932,6 +7932,12 @@ JoinEligibility YouGameRoom::GetJoinEligibility() const
   return join;
 }
 
+bool YouGameRoom::StateFriends() const
+{
+  std::lock_guard lock(m_impl->mutex);
+  return m_impl->state_friends;
+}
+
 void YouGameRoom::AdvertiseStateOrigin(const std::string& digest)
 {
   std::lock_guard lock(m_impl->mutex);

@@ -45,6 +45,10 @@ namespace Orca::UX
 class GuestMemory;
 }
 
+namespace Rollback
+{
+struct MachineImage;
+}
 namespace Rollback::OnlineMatch
 {
 // Runs at each frame boundary. The first call joins the room; a joiner blocks here until it has
@@ -246,6 +250,10 @@ std::optional<JoinCapture> ChooseJoinCapture(const Orca::Net::Session* session, 
 // Reopen a held friends room under its code; a queue, expired or taken room needs a fresh code.
 std::string RoomReopenCode(const std::string& previous_code, const std::string& queue,
                             bool held, bool taken);
+// The hash of `origin` that a match in `room` computes for state joins, nullopt if it computes none.
+std::optional<std::string>
+PumpOriginHashForTest(const std::shared_ptr<const MachineImage>& origin, int frame,
+                      const Orca::Net::YouGameRoom* room);
 // Pumps the actual reopen path against Online's room and returns whether it adopted a friend.
 bool PumpRoomReopenForTest();
 // Pumps the actual automatic reopen loop at supplied times, with a callback after each step.
