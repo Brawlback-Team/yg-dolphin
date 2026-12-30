@@ -195,10 +195,12 @@ class Handler(BaseHTTPRequestHandler):
         accept = base64.b64encode(hashlib.sha1(
             (self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         self.send_header("Sec-WebSocket-Accept", accept)
-        self.end_headers()
         ws = (self.connection, threading.Lock())
-        with lock:
-            cfg["sockets"].append(ws)
+        # Listed before the client can see the upgrade, or an action sent right after it is lost.
+        with ws[1]:
+            with lock:
+                cfg["sockets"].append(ws)
+            self.end_headers()
         try:
             welcome = roster(code, cfg)
             if attempt > 1 and cfg.get("recovery_identity"):
@@ -277,6 +279,7 @@ def main():
                     "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x0000/0x0000"}
         if os.name == "nt":
             test_env["SystemRoot"] = os.environ.get("SystemRoot", r"C:\Windows")
+            test_env["TEMP"] = test_env["TMP"] = temp  # else the tests write into C:\Windows
         result = subprocess.run(sys.argv[1:], env=test_env)
     room_server.shutdown()
     keyframes.shutdown()

@@ -5,8 +5,12 @@
 # linking against this interface library will cause targets to enable PCH
 add_library(use_pch INTERFACE)
 
-# Uncomment this return to disable PCH
-#return()
+# Compiler caches can't cache files that use a PCH: include pch.h as a normal header instead
+if(CMAKE_DISABLE_PRECOMPILE_HEADERS)
+  target_link_libraries(use_pch INTERFACE fmt::fmt)
+  target_compile_options(use_pch INTERFACE /FI${CMAKE_CURRENT_SOURCE_DIR}/pch.h)
+  return()
+endif()
 
 add_library(build_pch pch.h pch.cpp)
 
