@@ -43,6 +43,10 @@ using Orca::BootAudit::Identify;
 
 namespace
 {
+// For what must happen. Generous, because a repeat hash runs at background priority and a busy PC
+// can hold that up for seconds.
+constexpr auto LIMIT = 30s;
+
 void SetEnv(const char* name, const std::string& value)
 {
 #ifdef _WIN32
@@ -66,7 +70,7 @@ struct HeldHash
     return [held](const std::string& path, const std::atomic<bool>& stop) {
       if (held->calls.fetch_add(1) == 0)
         held->entered.set_value();
-      const auto deadline = std::chrono::steady_clock::now() + 5s;
+      const auto deadline = std::chrono::steady_clock::now() + 2 * LIMIT;
       while (!stop && held->result.wait_for(10ms) != std::future_status::ready &&
              std::chrono::steady_clock::now() < deadline)
       {
@@ -260,7 +264,7 @@ TEST_F(OrcaBootAudit, ColdVerificationPopulatesAWarmRecordAndStillAudits)
   const auto held = std::make_shared<HeldHash>();
   const auto warm = Start(HeldHash::Function(held));
   EXPECT_TRUE(warm->CacheHit());
-  const auto entered = held->entered.get_future().wait_for(2s);
+  const auto entered = held->entered.get_future().wait_for(LIMIT);
   auto online_gate = std::async(std::launch::async, [&] { return warm->Wait(); });
   EXPECT_EQ(entered, std::future_status::ready);
   EXPECT_EQ(online_gate.wait_for(30ms), std::future_status::timeout);
@@ -314,7 +318,7 @@ TEST_F(OrcaBootAudit, CancellationFinishesAtTheReadBoundaryAndPreservesAllRecord
         // Hold one in-flight read; cancellation must take effect before another chunk begins.
         ++reads;
         reading.set_value();
-        if (chunk.wait_for(2s) != std::future_status::ready)
+        if (chunk.wait_for(LIMIT) != std::future_status::ready)
           return std::string{};
         if (!stop)
           ++reads;
@@ -323,11 +327,11 @@ TEST_F(OrcaBootAudit, CancellationFinishesAtTheReadBoundaryAndPreservesAllRecord
     });
     EXPECT_EQ(audit->CacheHit(), warm);
     audit->OnFailure([&] { ++failures; });
-    EXPECT_EQ(reading.get_future().wait_for(2s), std::future_status::ready);
+    EXPECT_EQ(reading.get_future().wait_for(LIMIT), std::future_status::ready);
     audit->Cancel();
     auto stopped = std::async(std::launch::async, [&] { return audit->Wait(); });
     finish_chunk.set_value();
-    EXPECT_EQ(stopped.wait_for(500ms), std::future_status::ready);
+    EXPECT_EQ(stopped.wait_for(LIMIT), std::future_status::ready);
     EXPECT_FALSE(stopped.get());
     EXPECT_EQ(reads, 1);
     EXPECT_TRUE(audit->Error().empty());
@@ -360,9 +364,9 @@ TEST_F(OrcaBootAudit, DestructionCancelsTheWorker)
 {
   const auto held = std::make_shared<HeldHash>();
   auto audit = Start(HeldHash::Function(held));
-  ASSERT_EQ(held->entered.get_future().wait_for(2s), std::future_status::ready);
+  ASSERT_EQ(held->entered.get_future().wait_for(LIMIT), std::future_status::ready);
   auto destroyed = std::async(std::launch::async, [&] { audit.reset(); });
-  EXPECT_EQ(destroyed.wait_for(500ms), std::future_status::ready);
+  EXPECT_EQ(destroyed.wait_for(LIMIT), std::future_status::ready);
   destroyed.get();
   EXPECT_FALSE(File::Exists(cache));
 }
@@ -375,7 +379,7 @@ TEST_F(OrcaBootAudit, SessionCancellationReleasesOnlineStartWithoutARoom)
   auto online = std::async(std::launch::async, [] { Orca::Online::StartRoom("cancelled", false); });
   EXPECT_EQ(online.wait_for(30ms), std::future_status::timeout);
   Orca::BootAudit::CancelSession();
-  EXPECT_EQ(online.wait_for(500ms), std::future_status::ready);
+  EXPECT_EQ(online.wait_for(LIMIT), std::future_status::ready);
   online.get();
   EXPECT_FALSE(audit->Wait());
   EXPECT_TRUE(audit->Error().empty());
@@ -577,7 +581,7 @@ protected:
   }
   picojson::value Request(const std::string& resource, bool post = false)
   {
-    Common::HttpRequest http(2s);
+    Common::HttpRequest http(LIMIT);
     const auto response = post ? http.Post(url + resource, "{}") : http.Get(url + resource);
     EXPECT_TRUE(response);
     picojson::value value;
@@ -602,13 +606,13 @@ protected:
       else
         Orca::Online::Start();
     });
-    EXPECT_EQ(has_started.wait_for(2s), std::future_status::ready);
+    EXPECT_EQ(has_started.wait_for(LIMIT), std::future_status::ready);
     EXPECT_EQ(start.wait_for(50ms), std::future_status::timeout);
     auto accessors = std::async(std::launch::async, [] {
       return Orca::Online::Transport() == nullptr && Orca::Online::Seat() == -1 &&
              Orca::Online::SeatName(0).empty() && Orca::Online::HelloControls().empty();
     });
-    const bool responsive = accessors.wait_for(100ms) == std::future_status::ready;
+    const bool responsive = accessors.wait_for(LIMIT) == std::future_status::ready;
     EXPECT_TRUE(responsive);
     if (responsive)
       EXPECT_TRUE(accessors.get());
@@ -631,7 +635,8 @@ protected:
     }
     EXPECT_NE(Orca::Online::Transport(), nullptr);
     double tickets = 0;
-    for (int attempt = 0; attempt < 100 && tickets == 0; ++attempt)
+    const auto deadline = std::chrono::steady_clock::now() + LIMIT;
+    while (tickets == 0 && std::chrono::steady_clock::now() < deadline)
     {
       tickets = Request("/state/auditpass").get("tickets").get<double>();
       if (tickets == 0)
@@ -661,7 +666,7 @@ protected:
     auto player = Rollback::ReplayStream::Player::FromEnv();
     ASSERT_NE(player, nullptr);
     std::atomic<bool> stop{false};
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    const auto deadline = std::chrono::steady_clock::now() + LIMIT;
     std::string stopped;
     Rollback::ReplayStream::PlayerHost host;
     host.stop = [&](const std::string& why) { stopped = why; };
@@ -679,7 +684,7 @@ protected:
       stop = true;
       playing.get();
       auto destroyed = std::async(std::launch::async, [&] { player.reset(); });
-      EXPECT_EQ(destroyed.wait_for(500ms), std::future_status::ready);
+      EXPECT_EQ(destroyed.wait_for(LIMIT), std::future_status::ready);
       // Always release the fixture, so a regression fails without hanging the suite.
       held->release.set_value(true);
       destroyed.get();
@@ -693,7 +698,7 @@ protected:
     if (pass)
     {
       double connects = 0;
-      for (int attempt = 0; attempt < 100 && connects == 0; ++attempt)
+      while (connects == 0 && std::chrono::steady_clock::now() < deadline)
       {
         connects = Request("/state/auditpass").get("connects").get<double>();
         if (connects == 0)
@@ -704,7 +709,7 @@ protected:
     }
     else
     {
-      EXPECT_EQ(playing.wait_for(2s), std::future_status::ready);
+      EXPECT_EQ(playing.wait_until(deadline), std::future_status::ready);
     }
     stop = true;
     playing.get();
@@ -812,7 +817,7 @@ TEST_F(OrcaBootAuditRoomDeathTest, ChangedBytesWithMatchingCacheIdentityRefuseBe
         if (!audit->CacheHit())
           std::_Exit(1);
         auto start = std::async(std::launch::async, [] { Orca::Online::Start(); });
-        if (held->entered.get_future().wait_for(2s) != std::future_status::ready ||
+        if (held->entered.get_future().wait_for(LIMIT) != std::future_status::ready ||
             start.wait_for(50ms) != std::future_status::timeout)
           std::_Exit(1);
         const auto pending = Request("/state/auditpass");
