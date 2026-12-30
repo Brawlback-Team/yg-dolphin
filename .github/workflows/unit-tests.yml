@@ -1,6 +1,6 @@
 # Builds the unit tests on Windows and Linux and runs them, for every pull request and every push to
 # main.
-# Tests that need a Brawl disc, a live server or Tools/orca/room-fix-tests.py skip themselves here.
+# Tests that need a Brawl disc or a live server skip themselves here.
 name: Unit tests
 
 on:
@@ -91,6 +91,16 @@ jobs:
         timeout-minutes: 20
         run: build/release/x64/Binaries/Tests/tests.exe --gtest_brief=1
 
+      # These skip themselves above: they need the room server that the script starts. Left out:
+      # RankedRecording... reads Tools/orca/queue-e2e.mjs, which isn't in this repo, and
+      # OrcaRoomStallRuntime waits out real outages for minutes.
+      - name: Run the room server tests
+        timeout-minutes: 10
+        run: >-
+          python Tools/orca/room-fix-tests.py
+          "${{ github.workspace }}/build/release/x64/Binaries/Tests/tests.exe" --gtest_brief=1
+          "--gtest_filter=OrcaRoomRuntime.*:OrcaBootAuditRoom*:OrcaKeyframe.HttpStoreAgainstAFakeServer-*.RankedRecordingUsesTheMatchedRoomAndAgreedCapability"
+
   linux:
     name: Linux
     runs-on: ubuntu-22.04 # as linux-x64-build.yml, with the same compiler
@@ -167,3 +177,11 @@ jobs:
       - name: Run the tests
         timeout-minutes: 20
         run: build/Binaries/Tests/tests --gtest_brief=1
+
+      # As on Windows.
+      - name: Run the room server tests
+        timeout-minutes: 10
+        run: >-
+          python3 Tools/orca/room-fix-tests.py
+          "${{ github.workspace }}/build/Binaries/Tests/tests" --gtest_brief=1
+          "--gtest_filter=OrcaRoomRuntime.*:OrcaBootAuditRoom*:OrcaKeyframe.HttpStoreAgainstAFakeServer-*.RankedRecordingUsesTheMatchedRoomAndAgreedCapability"
