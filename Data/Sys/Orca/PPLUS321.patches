@@ -16,7 +16,7 @@
 # with no connection and every way on from it to the local Versus character select, and B from
 # there back to the page it came from (ORCA.md "Online menu"; Orca's texture pack relabels With
 # Anyone CASUAL / RANKED, UX/MenuText.h drops "(Discontinued)"); the rules' items off by default;
-# Options > Sound's balance held in the middle.
+# Options > Sound's balance held in the middle; no Challenges screen after a match.
 
 # muBootNandTask (Brawl's sora_menu_boot, loaded at 0x811A6000 on the boot scene; process
 # 0x811A6300, state at +0x78), which Project+ loads unchanged at the same address (the six original
@@ -360,6 +360,17 @@ end
 9017BE54 00000000 4F524341    # menu data +4 (unused): 'ORCA', the group has landed
 9017BE58 FFE7FFFF FFE7FFFF    # item switch: Project+'s default (guard only, left as is)
 9017BE5C FFFFFFFF FFFFFFFF    # (guard only)
+
+# No Challenges screen after a match. sqPrizeCheck (sora_scene, 0x806F5B64, state at +0x8) runs after
+# the results: a new challenger, then the wall of glass cases (scClearGetter) if a match earned a
+# new panel, then the prizes. Project+'s codeset skips the first and the last, not the wall, which
+# stops both players for 5 to 10 seconds. A session has no save to keep a panel in, so it only gets in
+# the way. State 6 stores 7 (r27, show the wall) or 10 (r28, go on): both arms now store 10. Brawl
+# needs no such group: RSBE01.patches marks every panel as open.
+806F5E00 4082000C 4082000C    # bne   0x806F5E0C (no new panel; guard)
+806F5E04 936F0008 938F0008    # stw   r27, 8(r15) -> stw r28, 8(r15) (state 7 -> 10)
+806F5E08 48000008 48000008    # b     0x806F5E10 (guard)
+806F5E0C 938F0008 938F0008    # stw   r28, 8(r15) (guard)
 
 # Options > Sound's balance slider stays in the middle, as RSBE01.patches does for Brawl (which
 # describes the handler): Project+ keeps Brawl's record and its own sora_menu_main has the same

@@ -3968,6 +3968,104 @@ TEST(OrcaUXAdapterReports, EveryPortWorksAndTheFirstConnectedOneIsTheLocalPad)
   EXPECT_FALSE(ChooseFrom(AdapterReport({})));
 }
 
+TEST(OrcaUXAdapterReports, TheFirstControllerPressedIsTheLocalPad)
+{
+  constexpr GCAdapter::PortReport A_DOWN = Holding(RAW_A);
+  ScopedAdapter adapter({});
+  const auto port = [&](const AdapterPorts& ports) {
+    adapter.report = AdapterReport(ports);
+    LocalPad(true);
+    const auto device = LastLocalDevice();
+    return device ? device->index : -1;
+  };
+  // Controllers in ports 1 and 2, the player on 2: that press counts, and port 1 can't take over.
+  EXPECT_EQ(port({IDLE_PORT, IDLE_PORT}), 0);
+  EXPECT_EQ(port({IDLE_PORT, A_DOWN}), 1);
+  EXPECT_EQ(port({IDLE_PORT, IDLE_PORT}), 1);
+  EXPECT_EQ(port({A_DOWN, IDLE_PORT}), 1);
+  // Its controller unplugged: the other one, and the next press picks again.
+  EXPECT_EQ(port({IDLE_PORT}), 0);
+  EXPECT_EQ(port({IDLE_PORT, IDLE_PORT, A_DOWN}), 2);
+  // The adapter unplugged: nothing is remembered.
+  adapter.report.reset();
+  EXPECT_FALSE(LocalPad(true));
+  EXPECT_EQ(port({IDLE_PORT, IDLE_PORT, IDLE_PORT}), 0);
+  // Two local players: ports stay seats in order, whoever presses.
+  SetLocalPadCount(2);
+  EXPECT_EQ(port({IDLE_PORT, A_DOWN}), 0);
+  ASSERT_TRUE(LastLocalDevice(1));
+  EXPECT_EQ(LastLocalDevice(1)->index, 1);
+  SetLocalPadCount(1);
+}
+
+TEST(OrcaUXAdapterReports, OnlyAPressTheGameGetsPicksTheController)
+{
+  ScopedAdapter adapter({});
+  // The local player's port after `read` with a button down on port 2, once the controllers in
+  // ports 1 and 2 lie still again.
+  const auto port_after = [&](const std::function<void()>& read) {
+    adapter.report.reset();
+    LocalPad(true);  // forgets the port before
+    adapter.report = AdapterReport({IDLE_PORT, Holding(RAW_A)});
+    read();
+    adapter.report = AdapterReport({IDLE_PORT, IDLE_PORT});
+    LocalPad(true);
+    const auto device = LastLocalDevice();
+    return device ? device->index : -1;
+  };
+  EXPECT_EQ(port_after([] { LocalPad(true); }), 1);
+  // Another window in front.
+  EXPECT_EQ(port_after([] {
+              ControlReference::SetInputGate(false);
+              LocalPad(true);
+              ControlReference::SetInputGate(true);
+            }),
+            0);
+  // The adapter stopped answering with the button down.
+  EXPECT_EQ(port_after([&] {
+              adapter.report->age_ms = STALE_MS + 1;
+              LocalPad(true);
+            }),
+            0);
+  // The activity lines' read, and one that isn't a new frame's.
+  EXPECT_EQ(port_after([] {
+              double age_ms = 0;
+              EXPECT_TRUE(LatestSnapshot(&age_ms));
+            }),
+            0);
+  EXPECT_EQ(port_after([] { LocalPad(false); }), 0);
+}
+
+TEST(OrcaUXMappedPad, AnyOfDolphinsPortsIsTheLocalPad)
+{
+  std::array<GCPadStatus, 4> pads{};
+  for (GCPadStatus& pad : pads)
+    pad = NeutralPad();
+  PortClaim claim;
+  const auto read = [&] { return MappedPad(claim, [&](int port) { return pads[port]; }); };
+  // Set up on Dolphin's port 2, with nothing mapped on port 1.
+  EXPECT_EQ(read().button, 0);
+  pads[1].button = PAD_BUTTON_B;
+  EXPECT_EQ(read().button, PAD_BUTTON_B);
+  pads[1].button = 0;
+  pads[1].stickX = 200;
+  pads[0].button = PAD_BUTTON_A;
+  EXPECT_EQ(read().button, 0);
+  EXPECT_EQ(read().stickX, 200);
+  // Its device gone: port 1.
+  pads[1].isConnected = false;
+  EXPECT_EQ(read().button, PAD_BUTTON_A);
+  // The same controller mapped on two ports: the lower one.
+  pads[1] = pads[0];
+  pads[1].stickX = 200;
+  claim.Forget();
+  EXPECT_EQ(read().stickX, pads[0].stickX);
+  // No device anywhere: port 1's pad, not connected.
+  for (GCPadStatus& pad : pads)
+    pad.isConnected = false;
+  EXPECT_FALSE(read().isConnected);
+}
+
 TEST(OrcaUXAdapterReports, SticksAndTriggersCountFromTheirOrigin)
 {
   const GCAdapter::Origin origin{.stick_x = 135,
@@ -4050,6 +4148,19 @@ TEST(OrcaUXAdapterReports, LocalVersusReadsTheSecondControllerWithoutTheApp)
   ExpectSame(*first, NeutralPad());
   ASSERT_TRUE(second);
   ExpectSame(*second, NeutralPad());
+  // The controller in port 2 was pressed first, in the menus: still player 2's in Versus, and the
+  // menus are its again afterwards.
+  adapter.report = AdapterReport({});
+  EXPECT_FALSE(LocalPad(true));
+  adapter.report = AdapterReport({IDLE_PORT, Holding(RAW_B)});
+  EXPECT_EQ(frame(false).first->button, PAD_BUTTON_B);
+  adapter.report = AdapterReport({Holding(RAW_A), Holding(RAW_B)});
+  std::tie(first, second) = frame(true);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->button, PAD_BUTTON_A);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->button, PAD_BUTTON_B);
+  EXPECT_EQ(frame(false).first->button, PAD_BUTTON_B);
   // One controller, in port 2: it is player 1's and there is no player 2.
   adapter.report = AdapterReport({EMPTY_PORT, Holding(RAW_B)});
   std::tie(first, second) = frame(true);

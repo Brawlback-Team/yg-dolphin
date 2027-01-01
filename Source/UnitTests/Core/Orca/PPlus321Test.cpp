@@ -1,8 +1,11 @@
 // Copyright 2026 YouGame
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -134,15 +137,45 @@ TEST_F(OrcaPPlus321, LegacyFilesArePinned)
   EXPECT_EQ(Orca::HashFile(SYS + "Orca/PPLUS32.jitwarm"), "8878e3439e5b4db1e44b4e81c28a2dc1");
 }
 
+TEST_F(OrcaPPlus321, NoChallengesScreenAfterAMatch)
+{
+  // sqPrizeCheck::setNext picks its next state in r27 (7: scClearGetter, the wall of glass cases) or
+  // r28 (10: on to the prizes, which Project+ skips itself). Both arms must store r28.
+  std::string text;
+  ASSERT_TRUE(File::ReadFileToString(SYS + "Orca/PPLUS321.patches", text));
+  const auto patches = Orca::UX::ParseGamePatches(text, &error);
+  ASSERT_TRUE(patches) << error;
+  const auto first = std::ranges::find(*patches, 0x806F5E00u, &Orca::UX::GamePatch::address);
+  ASSERT_NE(first, patches->end());
+  ASSERT_GE(patches->end() - first, 4);
+  constexpr std::array<std::pair<u32, u32>, 4> WORDS{{{0x4082000C, 0x4082000C},
+                                                      {0x936F0008, 0x938F0008},
+                                                      {0x48000008, 0x48000008},
+                                                      {0x938F0008, 0x938F0008}}};
+  for (u32 i = 0; i < WORDS.size(); ++i)
+  {
+    EXPECT_EQ(first[i].address, 0x806F5E00u + 4 * i);
+    EXPECT_EQ(first[i].original, WORDS[i].first);
+    EXPECT_EQ(first[i].value, WORDS[i].second);
+    EXPECT_EQ(first[i].joins_previous, i != 0);
+    EXPECT_TRUE(first[i].when.empty());
+  }
+}
+
 TEST_F(OrcaPPlus321, OnlyBootToCssBodyMovesInGuardedPatches)
 {
   std::string a, b;
   ASSERT_TRUE(File::ReadFileToString(SYS + "Orca/PPLUS32.patches", a));
   ASSERT_TRUE(File::ReadFileToString(SYS + "Orca/PPLUS321.patches", b));
   const auto original = Orca::UX::ParseGamePatches(a, &error);
-  const auto updated = Orca::UX::ParseGamePatches(b, &error);
+  auto updated = Orca::UX::ParseGamePatches(b, &error);
   ASSERT_TRUE(original) << error;
   ASSERT_TRUE(updated) << error;
+  // PPLUS321 also skips the Challenges screen after a match (4 words, 1 changed).
+  const auto challenges = [](const Orca::UX::GamePatch& p) {
+    return p.address >= 0x806F5E00 && p.address < 0x806F5E10;
+  };
+  ASSERT_EQ(std::erase_if(*updated, challenges), 4u);
   ASSERT_EQ(original->size(), updated->size());
   unsigned moved = 0;
   for (size_t i = 0; i < original->size(); ++i)

@@ -41,6 +41,7 @@
 #include "Core/Orca/Session/Online.h"
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/Status.h"
+#include "Core/Orca/UX/ControllerSource.h"
 #include "Core/Orca/UX/OrbCombo.h"
 #include "Core/Orca/UX/Controllers.h"
 #include "Core/Orca/UX/OverlayKey.h"
@@ -70,6 +71,8 @@ std::atomic<bool> s_in_snapshot{false};
 std::atomic<bool> s_resimulating{false};
 // Whether the frame now running is rendered, for the overlay's frame meter. CPU thread only.
 bool s_frame_shown = true;
+// Which of Dolphin's four mapped controller ports the local player uses. CPU thread only.
+Orca::UX::PortClaim s_mapped_claim;
 // Emulated ticks and host time when the frame now running began (after any load at its boundary),
 // ticks 0 if unknown; how long the game held the shown frame that just ended (Events::GameHeldMs),
 // and the fraction of a frame held over to the next hold. CPU thread only.
@@ -873,7 +876,7 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
         return Orca::Net::EncodePad(filter(Orca::UX::NeutralPad(), first_run, false));
       g_controller_interface.SetCurrentInputChannel(ciface::InputChannel::SerialInterface);
       g_controller_interface.UpdateInput();
-      const GCPadStatus pad = Pad::GetStatus(0);
+      const GCPadStatus pad = Orca::UX::MappedPad(s_mapped_claim, Pad::GetStatus);
       if (!IsResimulating())
         Orca::Activity::NoteLocalPad(Orca::Activity::PAD_DOLPHIN, pad);
       return Orca::Net::EncodePad(filter(pad, first_run, live));
@@ -896,7 +899,7 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
       }
       g_controller_interface.SetCurrentInputChannel(ciface::InputChannel::SerialInterface);
       g_controller_interface.UpdateInput();
-      Orca::UX::LocalPadWaiting(Pad::GetStatus(0).button);
+      Orca::UX::LocalPadWaiting(Orca::UX::MappedPad(s_mapped_claim, Pad::GetStatus).button);
     };
     const auto on_frame = [&guard](int frame, bool resimulating,
                                    const std::vector<Orca::Events::PortInfo>& ports, bool alone) {

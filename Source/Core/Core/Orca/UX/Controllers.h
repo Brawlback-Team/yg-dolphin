@@ -104,6 +104,24 @@ std::optional<LocalChoice> ChooseLocalPad(const Snapshot& snapshot, double age_m
 // A report of Dolphin's own adapter (GCAdapter::LatestReport) as the app's snapshot, for a session
 // without the app. Ports are seats in order, so ChooseLocalPad takes the first connected one.
 Snapshot SnapshotFromAdapter(const GCAdapter::Report& report);
+// Which of the four controller ports a session's one local player uses: the first one they press a
+// button on, until its controller goes. Before a press, the lowest connected one. So any port works,
+// and a second controller that lies on the desk can't take over during a match.
+class PortClaim
+{
+public:
+  // One read. `pressed`: whether a port's controller has a button down; nullopt for no controller.
+  // Returns the port (0-3), or -1 with no controller at all.
+  int Next(const std::array<std::optional<bool>, 4>& pressed);
+  void Forget() { m_port = -1; }
+
+private:
+  int m_port = -1;
+};
+
+// Gives the port `claim` picks the lowest seat (it trades with port 1), so ChooseLocalPad takes it.
+// `snapshot` is SnapshotFromAdapter's. `presses_count`: whether a pressed button may pick a port.
+void SeatClaimedPort(PortClaim& claim, Snapshot& snapshot, bool presses_count);
 constexpr int MAX_LOCAL = 2;
 // One seat uses the legacy chooser. Multiple seats use explicit assignments only; an empty
 // choice means connected neutral input, never fallback to another device or Dolphin's pad.

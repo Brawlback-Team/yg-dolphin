@@ -30,11 +30,14 @@ namespace Orca::UX
 {
 class OrbCombo;
 
-// The pad for this frame, or nullopt to fall back to Pad::GetStatus(0). CPU thread only.
+// The pad for this frame, or nullopt to fall back to MappedPad. CPU thread only.
 // Neutral while unfocused unless ORCA_VIRTUAL_PAD_ONLY=1. `for_frame` marks the read feeding the
 // input-age stats.
 std::optional<GCPadStatus> LocalPad(bool for_frame = false);
 std::optional<GCPadStatus> LocalPad(int ordinal, bool for_frame);
+// The local player's pad from Dolphin's own controller settings: any of its four ports, as PortClaim
+// picks. `read` is Pad::GetStatus; one with no device behind it isn't connected. CPU thread only.
+GCPadStatus MappedPad(PortClaim& claim, const std::function<GCPadStatus(int)>& read);
 
 // During a solo Versus frame, let the normal lead read also pick up the second assigned pad.
 // This never changes the room's seat count or sends a seat announcement.
