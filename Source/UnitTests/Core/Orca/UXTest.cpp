@@ -3998,6 +3998,44 @@ TEST(OrcaUXAdapterReports, TheFirstControllerPressedIsTheLocalPad)
   SetLocalPadCount(1);
 }
 
+TEST(OrcaUXAdapterReports, OnlyAPressTheGameGetsPicksTheController)
+{
+  ScopedAdapter adapter({});
+  // The local player's port after `read` with a button down on port 2, once the controllers in
+  // ports 1 and 2 lie still again.
+  const auto port_after = [&](const std::function<void()>& read) {
+    adapter.report.reset();
+    LocalPad(true);  // forgets the port before
+    adapter.report = AdapterReport({IDLE_PORT, Holding(RAW_A)});
+    read();
+    adapter.report = AdapterReport({IDLE_PORT, IDLE_PORT});
+    LocalPad(true);
+    const auto device = LastLocalDevice();
+    return device ? device->index : -1;
+  };
+  EXPECT_EQ(port_after([] { LocalPad(true); }), 1);
+  // Another window in front.
+  EXPECT_EQ(port_after([] {
+              ControlReference::SetInputGate(false);
+              LocalPad(true);
+              ControlReference::SetInputGate(true);
+            }),
+            0);
+  // The adapter stopped answering with the button down.
+  EXPECT_EQ(port_after([&] {
+              adapter.report->age_ms = STALE_MS + 1;
+              LocalPad(true);
+            }),
+            0);
+  // The activity lines' read, and one that isn't a new frame's.
+  EXPECT_EQ(port_after([] {
+              double age_ms = 0;
+              EXPECT_TRUE(LatestSnapshot(&age_ms));
+            }),
+            0);
+  EXPECT_EQ(port_after([] { LocalPad(false); }), 0);
+}
+
 TEST(OrcaUXMappedPad, AnyOfDolphinsPortsIsTheLocalPad)
 {
   std::array<GCPadStatus, 4> pads{};

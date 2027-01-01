@@ -586,27 +586,33 @@ thread_local std::optional<GCPadStatus>* s_versus_second = nullptr;
 std::function<std::optional<GCAdapter::Report>()> s_report_source;
 PortClaim s_adapter_claim;
 
-// With s_stream_lock held and no stream.
+// With s_stream_lock held and no stream. Only reads: Choose picks the local player's port.
 std::optional<Snapshot> AdapterSnapshot(double* age_ms)
 {
   const std::optional<GCAdapter::Report> report =
       s_report_source ? s_report_source() : GCAdapter::LatestReport();
   if (!report)
-  {
-    s_adapter_claim.Forget();
     return std::nullopt;
-  }
   *age_ms = report->age_ms;
-  Snapshot snapshot = SnapshotFromAdapter(*report);
+  return SnapshotFromAdapter(*report);
+}
+
+// Gives the local player's controller the first seat in `snapshot` (AdapterSnapshot's). A press
+// picks it only on a frame's own read, while the game has the input and the report is fresh. With
+// s_stream_lock held.
+void SeatLocalPlayer(Snapshot& snapshot, double age_ms, bool for_frame)
+{
   // Two local players: ports stay seats in order. In solo Versus that takes a controller in both of
   // the first two ports, and the claim is kept for the menus.
   const bool versus_pair =
       s_versus_second && snapshot.ports[0].connected && snapshot.ports[1].connected;
+  const bool presses_count =
+      for_frame && age_ms <= STALE_MS &&
+      (ControlReference::GetInputGate() || InputCommon::VirtualPadOnly());
   if (s_local_count.load(std::memory_order_relaxed) != 1)
     s_adapter_claim.Forget();
   else if (!versus_pair)
-    SeatClaimedPort(s_adapter_claim, snapshot);
-  return snapshot;
+    SeatClaimedPort(s_adapter_claim, snapshot, presses_count);
 }
 
 // Tells the player once when there is an adapter Dolphin can't open. CPU thread.
@@ -667,8 +673,14 @@ std::optional<LocalChoice> Choose(int ordinal, bool for_frame)
     if (!s_stream)
     {
       double age_ms = 0;
-      const std::optional<Snapshot> adapter = AdapterSnapshot(&age_ms);
-      return adapter ? SelectFromSnapshot(*adapter, age_ms, ordinal, for_frame) : std::nullopt;
+      std::optional<Snapshot> adapter = AdapterSnapshot(&age_ms);
+      if (!adapter)
+      {
+        s_adapter_claim.Forget();
+        return std::nullopt;
+      }
+      SeatLocalPlayer(*adapter, age_ms, for_frame);
+      return SelectFromSnapshot(*adapter, age_ms, ordinal, for_frame);
     }
     const std::optional<Stream::Cached> cached = s_stream->Latest();
     if (!cached)

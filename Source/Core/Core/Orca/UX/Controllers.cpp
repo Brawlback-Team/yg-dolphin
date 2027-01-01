@@ -454,13 +454,13 @@ int PortClaim::Next(const std::array<std::optional<bool>, 4>& pressed)
   return first;
 }
 
-void SeatClaimedPort(PortClaim& claim, Snapshot& snapshot)
+void SeatClaimedPort(PortClaim& claim, Snapshot& snapshot, bool presses_count)
 {
   std::array<std::optional<bool>, 4> pressed;
   for (size_t i = 0; i < pressed.size(); ++i)
   {
     if (snapshot.ports[i].connected)
-      pressed[i] = snapshot.ports[i].buttons != 0;
+      pressed[i] = presses_count && snapshot.ports[i].buttons != 0;
   }
   if (const int mine = claim.Next(pressed); mine > 0)
     std::swap(snapshot.ports[0].seat, snapshot.ports[mine].seat);

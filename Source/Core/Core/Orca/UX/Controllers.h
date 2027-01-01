@@ -120,8 +120,8 @@ private:
 };
 
 // Gives the port `claim` picks the lowest seat (it trades with port 1), so ChooseLocalPad takes it.
-// `snapshot` is SnapshotFromAdapter's.
-void SeatClaimedPort(PortClaim& claim, Snapshot& snapshot);
+// `snapshot` is SnapshotFromAdapter's. `presses_count`: whether a pressed button may pick a port.
+void SeatClaimedPort(PortClaim& claim, Snapshot& snapshot, bool presses_count);
 constexpr int MAX_LOCAL = 2;
 // One seat uses the legacy chooser. Multiple seats use explicit assignments only; an empty
 // choice means connected neutral input, never fallback to another device or Dolphin's pad.
