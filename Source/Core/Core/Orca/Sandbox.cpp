@@ -614,15 +614,20 @@ bool PackJailed()
 #endif
 }
 
-bool AdapterAllowed(bool session, bool app)
+bool AdapterAllowed(bool session, bool app_reads_controllers)
 {
-  return !session || !app;
+  return !session || !app_reads_controllers;
 }
 
 bool UnderApp()
 {
   return !GetEnv("YOUGAME_STDIO").empty() || !GetEnv("YOUGAME_BRIDGE").empty() ||
          !GetEnv("YOUGAME_TOKEN").empty() || Jailed();
+}
+
+bool AppReadsControllers()
+{
+  return UnderApp() && (Jailed() || GetEnv("ORCA_DOLPHIN_CONTROLLERS") != "1");
 }
 
 Os ThisOs()
@@ -636,9 +641,9 @@ Os ThisOs()
 #endif
 }
 
-bool OsKeyboardAllowed(Os os, bool session, bool stdio)
+bool OsKeyboardAllowed(Os os, bool session, bool stdio_pads)
 {
-  return !(os == Os::MacOS && session && stdio);
+  return !(os == Os::MacOS && session && stdio_pads);
 }
 
 bool ReadDenied(const std::string& path)

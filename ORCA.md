@@ -118,6 +118,7 @@ game) is seat 0, controller port 1; a friend's seat is its room slot.
 | `YOUGAME_BRIDGE`, `YOUGAME_TOKEN` | Set by the YouGame desktop app: tickets come from its loopback bridge. |
 | `YOUGAME_STDIO` | `1`, set by the app instead: its bridge is Orca's stdin and stdout ([The stdio bridge](#the-stdio-bridge)). |
 | `ORCA_NET` | Set by the app when it sandboxes Orca: `internet` or `internet-lan` ([Network](#network)). |
+| `ORCA_DOLPHIN_CONTROLLERS` | `1`, for a launcher that uses the app's bridge but reads no controllers: Dolphin reads them itself, the GameCube adapter included. No effect in the app's sandbox. |
 | `ORCA_ROOM` | Room code (6-12 of `a-z0-9`). Default: the app's invite, else a new code. |
 | `ORCA_JOIN` | `1`: join the friend's game in that room. |
 | `ORCA_NAME` | Name shown in the room. |
@@ -227,13 +228,13 @@ Under the YouGame app, the app's controller helper reads GameCube adapters (libu
 gamepads, and Orca takes the newest snapshot of its stream at each frame boundary
 (`Orca/UX/ControllerSource.*`). Such a session never runs Dolphin's own adapter code.
 
-Without the app (no `YOUGAME_STDIO`, `YOUGAME_BRIDGE` or `YOUGAME_TOKEN`, and no sandbox), Dolphin
-reads the adapter itself and the local controller is the first adapter port with a controller in it,
-through the same mapping and focus rules. In local Versus, adapter ports 1 and 2 are players 1 and 2;
-with any other pair of ports only the first controller plays. A controller's neutral position is its
-first report after it is plugged in. The game doesn't rumble it. On Windows the adapter needs the
-WinUSB driver. With no controller on an adapter, it is port 1 as mapped in Dolphin's controller
-settings.
+Without the app (no `YOUGAME_STDIO`, `YOUGAME_BRIDGE` or `YOUGAME_TOKEN`, and no sandbox), or with
+`ORCA_DOLPHIN_CONTROLLERS=1`, Dolphin reads the adapter itself and the local controller is the first
+adapter port with a controller in it, through the same mapping and focus rules. In local Versus,
+adapter ports 1 and 2 are players 1 and 2; with any other pair of ports only the first controller
+plays. A controller's neutral position is its first report after it is plugged in. The game doesn't
+rumble it. On Windows the adapter needs the WinUSB driver. With no controller on an adapter, it is
+port 1 as mapped in Dolphin's controller settings.
 
 `orca stats` reports the input age: `pa`, the mean age of the newest adapter report when a frame
 reads it (only reads whose pad changed), and `rpf`, adapter reports per frame. Expect a little over
@@ -3033,7 +3034,7 @@ manifest entry, so a build without the mode can never be marked as having it. Co
 | `YOUGAME_STDIO=1` | The app's bridge on stdin and stdout instead of a loopback server ([The stdio bridge](#the-stdio-bridge)). |
 | `--embed-adopted` | Windows: the window waits to be made a child of the app's ([Adopted window](#adopted-window)). |
 | `ORCA_NET` | The network the sandbox gives Orca ([Network](#network)). |
-| Every session under the app | Dolphin's own GameCube adapter code never starts (`GCAdapter::Init`): the app's controller helper owns the adapter and sends its ports in the snapshots. No libusb or UsbDk is loaded, and a planted `Dolphin.ini` can't reach the adapter. |
+| Every session whose controllers the app reads | Dolphin's own GameCube adapter code never starts (`GCAdapter::Init`): the app's controller helper owns the adapter and sends its ports in the snapshots. No libusb or UsbDk is loaded, and a planted `Dolphin.ini` can't reach the adapter. |
 | macOS session on the stdio bridge | No Quartz keyboard device, so nothing reads the global key state (`CGEventSourceKeyState`): the page sends the keyboard as a pad. |
 | Windows, D3D | `d3dcompiler_47.dll` is loaded by its full path beside `Orca.exe` (the name is the fallback when there is none, as in a dev build), so neither the sandbox's prefer-System32 rule nor a DLL elsewhere on the search path swaps in another compiler, whose bytes would miss every cached shader (`FxcCache.cpp`). |
 | Inside the sandbox | stderr says `Orca: in the app's sandbox (network <mode>[, stdio bridge])`. A user folder Orca may not write ends the run at once with `orca error sandbox_denied`. |

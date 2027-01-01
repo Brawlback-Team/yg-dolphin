@@ -25,6 +25,7 @@
 #include "Common/Network.h"
 #include "Core/Orca/Bridge.h"
 #include "Core/Orca/Profile.h"
+#include "Core/Orca/Sandbox.h"
 #include "Core/Orca/Status.h"
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/UX/Controllers.h"
@@ -729,6 +730,9 @@ void StartControllerStreamFromStdio()
 
 void StartControllerStreamFromEnvironment()
 {
+  // No stream: LocalPad takes Dolphin's own adapter, else its mapping.
+  if (!Orca::Sandbox::AppReadsControllers())
+    return;
   // Under the app on the stdio bridge, the snapshots come on stdin.
   if (Orca::Bridge::Enabled())
   {
