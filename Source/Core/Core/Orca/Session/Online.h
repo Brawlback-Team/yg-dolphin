@@ -105,6 +105,9 @@ void ReportStall();
 // applies only while the app's caps include "delay".
 void SetChosenDelay(std::optional<int> frames);
 std::optional<int> ChosenDelay();
+// The player's input delay for a session started without the app: ORCA_DELAY, 1 to 6 frames.
+// nullopt when it is unset or anything else.
+std::optional<int> DelayFromEnvironment();
 // The app's "direct on|off": whether this player allows direct links to other players. On by
 // default; persists across rooms and applies only while the app's caps include "direct". The room
 // applies it at its next tick. Any thread, never blocks.

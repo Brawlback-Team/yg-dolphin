@@ -47,6 +47,9 @@ struct Profile
   std::string title;
   // The disc's revision (for a launcher profile, that of the disc the launcher boots).
   u16 revision = 0;
+  // The lowest input delay, in frames (1-6), an online session picks from ping (Rollback/OnlineMatch.h
+  // HeldDelay). A delay the player chose may be lower.
+  u32 min_delay = 1;
   std::optional<u32> frame_hook;
   // Instruction word expected at frame_hook. A disc profile checks it before installing the hook; a
   // launcher profile installs the hook at boot (the game isn't in RAM yet) and ignores every pass
@@ -290,6 +293,10 @@ std::string HashFile(const std::string& path, const std::atomic<bool>* stop = nu
 // that won't open or read (with the system's own reason), one cut short, or one that isn't a disc
 // image. The app opens the disc before every run but never reads it, so a crash report needs this.
 std::string DiscOpenProblem(const std::string& disc_path);
+
+// The SD image a launcher profile boots with: ORCA_SD_IMAGE (a full path), else the profile's file
+// next to the launcher. Either way the boot checks it against the profile's hash.
+std::string LauncherSdImage(const Profile& profile, const std::string& executable_path);
 
 // A launcher profile's boot checks: the disc must match, and a worker verifies the loader and SD
 // image. Cache misses wait for verification; hits can boot offline while the full audit runs.
