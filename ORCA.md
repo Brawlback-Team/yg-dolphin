@@ -1302,10 +1302,11 @@ input delay on top (1-6 frames of 16.68 ms, picked from ping).
 | Slow screens drop frames | `Source/Core/VideoBackends/Metal/MTLGfx.mm` | no | A screen under 59 Hz no longer slows the game to its rate. |
 | Thread priority | `Orca/ThreadPriority.cpp` | no | The CPU, room and controller threads run at interactive priority. |
 | Brawl's input lag fix | `Data/Sys/Orca/RSBE01.patches` | yes (Brawl) | Brawl copies this frame's pads, not last frame's. |
+| Pads on the main thread | `Data/Sys/Orca/PPLUS321.patches` | yes (Project+ 3.2.1) | The game reads the pads once a frame, at the top of its main loop, instead of on a thread that an alarm wakes: one frame sooner, and a re-run reads them at the same point. Project+'s light press finds each port's setting there too. |
 | SI relatch | `HW/SI/SI.cpp`, `Rollback/Rollback.cpp` | yes | The game reads the pads the frame hook just set, not the previous hook's. |
 | V-sync move | `Data/Sys/Orca/RSBE01.patches`, `PPLUS32.patches` | yes | Both games draw and copy each frame right after its logic instead of after a retrace wait: 13 ms sooner. |
 
-The three that change emulation change the compatibility key, so builds with and without them never
+Those that change emulation change the compatibility key, so builds with and without them never
 meet.
 
 **Result** (median of 82 jumps, 120 Hz screen, solo): Brawl's press-to-glass went from 104 ms to
