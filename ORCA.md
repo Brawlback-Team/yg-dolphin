@@ -2663,9 +2663,11 @@ local canonical origin and plays the stream instead of joining or creating a roo
 file (at most 1 MiB) plays at real speed. For watch playback the app also sets
 `ORCA_REPLAY_ROOMS_ORIGIN=https://<rooms host>` for the watch link. Each connection attempt
 requires a matching `wss://` URL on port 443, without userinfo, on a recognized production or
-staging rooms Worker. The ticket belongs to the link, so a staging app can open a production
-link regardless of `ORCA_SITE`. This check does not apply to saved files. Test-knob builds may
-also use `ws://` for `localhost` or `127.0.0.1` with a matching explicit loopback origin.
+staging rooms Worker, or on the build's own room server (CMake `-DORCA_ROOM_SITE=https://<host>`,
+none by default; `ORCA_SITE` and room tickets may name it too). The ticket belongs to the link, so a
+staging app can open a production link regardless of `ORCA_SITE`. This check does not apply to
+saved files. Test-knob builds may also use `ws://` for `localhost` or `127.0.0.1` with a matching
+explicit loopback origin.
 Pending watch bytes and reset offsets share an 8 MiB limit.
 A watch URL follows live, 12 frames behind the newest final
 frame, catches up after joining late, and drains the tail when the stream ends. The
