@@ -1158,6 +1158,47 @@ bool SetInputScriptForTest(const std::string& path)
   return true;
 }
 
+namespace
+{
+// Pseudo-random input for (seed, port, segment): a stick direction plus usually one attack, jump or
+// shield button, never Start.
+GCPadStatus FuzzPad(u32 seed, int port, int segment)
+{
+  const u64 h = XXH3_64bits_withSeed(&segment, sizeof(segment),
+                                     (u64{seed} << 32) ^ (static_cast<u64>(port) << 24));
+  static constexpr u16 BUTTONS[] = {0,      0x0100, 0x0200, 0x0400, 0x0800,
+                                    0x0010, 0x0020, 0x0100, 0x0200, 0};
+  static constexpr int DX[] = {0, 1, 1, 0, -1, -1, -1, 0, 1};
+  static constexpr int DY[] = {0, 0, 1, 1, 1, 0, -1, -1, -1};
+  const int dir = static_cast<int>((h >> 16) % 9);
+  const int magnitude = 60 + static_cast<int>((h >> 24) % 68);
+  GCPadStatus pad;
+  pad.button = BUTTONS[(h >> 8) % 10];
+  pad.stickX = static_cast<u8>(128 + DX[dir] * magnitude);
+  pad.stickY = static_cast<u8>(128 + DY[dir] * magnitude);
+  pad.substickX = pad.substickY = 128;
+  pad.triggerLeft = 0;
+  pad.triggerRight = (pad.button & 0x0020) ? 255 : 0;
+  pad.analogA = pad.analogB = 0;
+  pad.isConnected = true;
+  return pad;
+}
+
+// The port's fuzz seed when its last read followed the clock, else 0.
+std::array<std::atomic<u32>, Orca::Net::MAX_SEATS> s_clock_seed{};
+}  // namespace
+
+std::optional<GCPadStatus> PeekClockInput(int port)
+{
+  const u32 seed = port >= 0 && port < Orca::Net::MAX_SEATS ? s_clock_seed[port].load() : 0;
+  if (!seed)
+    return std::nullopt;
+  const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch());
+  // The ports' changes are spread apart.
+  return FuzzPad(seed, port, static_cast<int>((now.count() + port * 41) / 133));
+}
+
 std::optional<GCPadStatus> InputOverride(int port)
 {
   if (port < 0 || port >= Orca::Net::MAX_SEATS)
@@ -1183,6 +1224,8 @@ std::optional<GCPadStatus> InputOverride(int port)
       return Orca::Net::DecodePad(Orca::Net::UNPLUGGED_PAD);
     rules_port = 0;
   }
+  static const bool s_fuzz_clock = Orca::GetEnv("YG_FUZZ_CLOCK") == "1";
+  s_clock_seed[port] = 0;
   u16 buttons = 0;
   int sx = 128, sy = 128, cx = 128, cy = 128;
   for (const InputRule& r : rules)
@@ -1200,6 +1243,11 @@ std::optional<GCPadStatus> InputOverride(int port)
       continue;
     if (r.period > 0 && (rf - r.from) % r.period >= 3)
       continue;
+    if (r.fuzz_seed && s_fuzz_clock)
+    {
+      s_clock_seed[port] = r.fuzz_seed;
+      return PeekClockInput(port);
+    }
     if (r.fuzz_seed)
     {
       // Deterministic per (seed, port, 8-frame segment): a stick direction plus usually one

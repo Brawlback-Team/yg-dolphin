@@ -597,6 +597,8 @@ add_library(core
   Orca/Session/Online.cpp
   Orca/Session/Online.h
   Orca/Session/PadCodec.h
+  Orca/Session/PadSampler.cpp
+  Orca/Session/PadSampler.h
   Orca/Session/Session.cpp
   Orca/Session/Session.h
   Orca/Session/YouGameRoom.cpp
@@ -759,6 +761,8 @@ add_library(core
   Rollback/Cow.h
   Rollback/Diag.cpp
   Rollback/Diag.h
+  Rollback/EarlyInput.cpp
+  Rollback/EarlyInput.h
   Rollback/Harness.cpp
   Rollback/Harness.h
   Rollback/InputGate.cpp

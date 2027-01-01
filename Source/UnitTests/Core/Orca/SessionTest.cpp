@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <climits>
 #include <deque>
@@ -10,9 +11,11 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <set>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -8797,6 +8800,196 @@ TEST(OrcaCoSeats, RetiredCopiesDoNotCarryIntoANewLeadStay)
   friends.players[0]->TickCo(friends.mesh.tick);
   EXPECT_TRUE(host.ErrorFromPeer());
   EXPECT_EQ(host.Error(), "Invalid input group");
+}
+
+// ---- Suggestions ----
+namespace
+{
+// A remote whose input for frame f arrives `late` frames after f, and whose suggestions come ahead.
+struct SuggestingPeer final : Transport
+{
+  static Pad PadAt(int f) { return Pad{0, static_cast<u8>(f / 10 % 5)}; }
+  void Send(const Packet&) override {}
+  std::vector<Packet> Receive() override
+  {
+    Packet packet;
+    packet.seat = 1;
+    packet.first_frame = next;
+    for (; next <= now - late; ++next)
+      packet.pads.push_back(PadAt(next));
+    packet.current_frame = std::max(now, 0);
+    return {packet};
+  }
+  std::vector<Suggestion> TakeSuggestions() override { return std::exchange(queued, {}); }
+  bool Connected() const override { return true; }
+  void SendSuggestion(const Suggestion& suggestion) override
+  {
+    std::lock_guard lock(sent_lock);
+    sent.push_back(suggestion);
+  }
+  int now = 0;
+  int late = 2;
+  int next = 0;
+  std::vector<Suggestion> queued;
+  std::mutex sent_lock;
+  std::vector<Suggestion> sent;
+};
+
+struct SuggestRun
+{
+  Stats stats;
+  std::map<int, u64> history;
+  int final_frame = 0;
+  std::string error;
+};
+
+// 600 frames against SuggestingPeer; `suggest` adds what the link brings before each frame.
+SuggestRun
+RunWithSuggestions(const std::function<void(int frame, std::vector<Suggestion>*)>& suggest)
+{
+  FakeGame game;
+  SuggestingPeer peer;
+  Config config;
+  config.time_sync = false;
+  Session session(config, game, peer);
+  int completed = -1;
+  for (int i = 0; i < 5000 && session.CurrentFrame() < 600; ++i)
+  {
+    peer.now = session.CurrentFrame();
+    if (!session.Resimulating() && session.CaughtUp(completed))
+      suggest(peer.now, &peer.queued);
+    const Step step = session.OnBoundary(completed, Pad{});
+    if (step.kind == StepKind::Ended)
+      break;
+    if (step.kind == StepKind::Run || step.kind == StepKind::Rollback)
+      completed = game.Run();
+  }
+  return {session.GetStats(), game.m_history, session.FinalFrame(), session.Error()};
+}
+
+void ExpectSameGame(const SuggestRun& a, const SuggestRun& b)
+{
+  EXPECT_TRUE(a.error.empty()) << a.error;
+  const int end = std::min(a.final_frame, b.final_frame);
+  ASSERT_GT(end, 500);
+  for (int f = 0; f < end; ++f)
+    EXPECT_EQ(a.history.at(f), b.history.at(f)) << "frame " << f;
+}
+const auto NO_SUGGESTIONS = [](int, std::vector<Suggestion>*) {};
+}  // namespace
+
+TEST(OrcaSuggestions, RightOnesSpareTheRollback)
+{
+  const SuggestRun plain = RunWithSuggestions(NO_SUGGESTIONS);
+  ASSERT_GT(plain.stats.rollbacks, 50);
+  // Inputs two frames late: every change shows two wrong frames, though a rollback fixes both.
+  EXPECT_NEAR(plain.stats.wrong_guesses, 2 * plain.stats.rollbacks, 2);
+  const SuggestRun early = RunWithSuggestions([](int frame, std::vector<Suggestion>* out) {
+    if (frame % 10 == 0)
+      out->push_back({1, frame, static_cast<u32>(frame + 1), SuggestingPeer::PadAt(frame)});
+  });
+  EXPECT_LE(early.stats.rollbacks, 1);
+  EXPECT_LE(early.stats.wrong_guesses, 2);
+  EXPECT_GT(early.stats.suggestions_helped, 50);
+  EXPECT_EQ(early.stats.suggestions_hurt, 0);
+  ExpectSameGame(early, plain);
+}
+
+TEST(OrcaSuggestions, WrongOnesCostRollbacksButNeverTheState)
+{
+  const SuggestRun plain = RunWithSuggestions(NO_SUGGESTIONS);
+  const SuggestRun liar = RunWithSuggestions([](int frame, std::vector<Suggestion>* out) {
+    out->push_back({1, frame, static_cast<u32>(frame + 1), Pad{0, 99}});
+  });
+  EXPECT_GT(liar.stats.rollbacks, plain.stats.rollbacks);
+  EXPECT_GT(liar.stats.suggestions_hurt, 50);
+  ExpectSameGame(liar, plain);
+}
+
+TEST(OrcaSuggestions, HostileAndStaleOnesAreIgnored)
+{
+  const SuggestRun plain = RunWithSuggestions(NO_SUGGESTIONS);
+  const SuggestRun hostile = RunWithSuggestions([](int frame, std::vector<Suggestion>* out) {
+    const Pad wrong{0, 99};
+    const u32 number = static_cast<u32>(frame + 2);
+    out->push_back({-1, frame, number, wrong});
+    out->push_back({0, frame, number, wrong});  // this player's own seat
+    out->push_back({2, frame, number, wrong});  // a seat the match doesn't have
+    out->push_back({MAX_SEATS, frame, number, wrong});
+    out->push_back({1, INT_MAX, number, wrong});
+    out->push_back({1, frame - 10, number, wrong});  // its real input is in
+    out->push_back({1, frame, number, UNPLUGGED_PAD});
+    out->push_back({1, frame, 0, wrong});  // older than any
+  });
+  EXPECT_EQ(hostile.stats.suggestions_received, 0);
+  EXPECT_EQ(hostile.stats.rollbacks, plain.stats.rollbacks);
+  ExpectSameGame(hostile, plain);
+}
+
+TEST(OrcaSuggestions, AnOlderOneNeverReplacesANewer)
+{
+  const SuggestRun swapped = RunWithSuggestions([](int frame, std::vector<Suggestion>* out) {
+    if (frame % 10)
+      return;
+    const u32 number = static_cast<u32>(frame * 2 + 2);
+    out->push_back({1, frame, number, SuggestingPeer::PadAt(frame)});
+    out->push_back({1, frame, number - 1, Pad{0, 99}});
+  });
+  EXPECT_LE(swapped.stats.rollbacks, 1);
+  EXPECT_EQ(swapped.stats.suggestions_hurt, 0);
+}
+
+TEST(OrcaSuggestions, TheSamplerNamesTheNextFrameAndKeepsItsRate)
+{
+  FakeGame game;
+  SuggestingPeer peer;
+  Config config;
+  config.time_sync = false;
+  std::atomic<int> value{0};
+  std::chrono::steady_clock::duration took{};
+  {
+    Session session(config, game, peer);
+    session.StartSuggesting([&value] { return Pad{0, static_cast<u8>(value.fetch_add(1) % 200)}; });
+    const int completed = -1;
+    ASSERT_EQ(session.OnBoundary(completed, Pad{}).kind, StepKind::Run);
+    EXPECT_EQ(session.NextInputFrame(), session.Delay() + 1);
+    const auto began = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    took = std::chrono::steady_clock::now() - began;
+  }
+  // The session is gone, and its thread with it.
+  const std::size_t count = peer.sent.size();
+  EXPECT_GT(count, 5u);
+  EXPECT_LE(count, static_cast<std::size_t>(took / std::chrono::milliseconds(6)) + 3);
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    EXPECT_EQ(peer.sent[i].number, i + 1);
+    EXPECT_LE(peer.sent[i].frame, config.input_delay + 1);
+  }
+  EXPECT_EQ(peer.sent.back().frame, config.input_delay + 1);
+}
+
+TEST(OrcaSuggestions, WireForm)
+{
+  const Suggestion sent{3, 123456, 4000000000u, Pad{0x1f, 2, 0xff, 4, 5, 6, 7, 8}};
+  const std::string wire = EncodeSuggestion(sent);
+  EXPECT_EQ(wire.size(), 17u);
+  Suggestion got;
+  ASSERT_TRUE(DecodeSuggestion(wire, &got));
+  EXPECT_EQ(got.seat, -1);  // only the link says who sent it
+  EXPECT_EQ(got.frame, sent.frame);
+  EXPECT_EQ(got.number, sent.number);
+  EXPECT_EQ(got.pad, sent.pad);
+  EXPECT_FALSE(DecodeSuggestion(wire.substr(0, 16), &got));
+  EXPECT_FALSE(DecodeSuggestion(wire + "x", &got));
+  EXPECT_FALSE(DecodeSuggestion("", &got));
+  EXPECT_FALSE(DecodeSuggestion("N" + wire.substr(1), &got));
+  Suggestion negative = sent;
+  negative.frame = -1;
+  EXPECT_FALSE(DecodeSuggestion(EncodeSuggestion(negative), &got));
+  // An older build reads it as a malformed packet and drops it.
+  Packet packet;
+  EXPECT_FALSE(DecodePacket(wire, &packet));
 }
 
 TEST(OrcaDoubles, JoinStateTwoLateSeatsShareOneConfirmedImageAndTail)

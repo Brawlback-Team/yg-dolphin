@@ -50,6 +50,7 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/Rollback/Cow.h"
 #include "Core/Rollback/Diag.h"
+#include "Core/Rollback/EarlyInput.h"
 #include "Core/Rollback/Harness.h"
 #include "Core/Rollback/InputGate.h"
 #include "Core/Rollback/OnlineMatch.h"
@@ -859,14 +860,22 @@ void OnFrameBoundary(const Core::CPUThreadGuard& guard)
         if (!IsResimulating())
           Orca::Activity::NoteLocalPad(
               Orca::Activity::PAD_SCRIPT | static_cast<u32>(local_seat), *scripted);
-        return Orca::Net::EncodePad(filter(*scripted, first_run, true));
+        const GCPadStatus pad = filter(*scripted, first_run, true);
+        if (lead)
+          EarlyInput::NoteFrameRead(EarlyInput::Source::Script, local_seat, pad);
+        return Orca::Net::EncodePad(pad);
       }
       const bool live = ControlReference::GetInputGate();
       if (const auto from_app = Orca::Events::LocalPad(ordinal, !IsResimulating()))
-        return Orca::Net::EncodePad(filter(
-            *from_app, first_run, live || InputCommon::VirtualPadOnly()));
+      {
+        const GCPadStatus pad = filter(*from_app, first_run, live || InputCommon::VirtualPadOnly());
+        if (lead)
+          EarlyInput::NoteFrameRead(EarlyInput::Source::App, local_seat, pad);
+        return Orca::Net::EncodePad(pad);
+      }
       if (!lead)
         return Orca::Net::EncodePad(Orca::UX::NeutralPad());
+      EarlyInput::NoteFrameRead(EarlyInput::Source::None, local_seat, {});
       // A screen holding the keyboard: Dolphin's own pad (keyboard devices included) is neutral
       // too, from its first frame, before the input gate next moves.
       if (Orca::UX::TextEntry::Capturing())
