@@ -887,8 +887,6 @@ std::string ConfiguredRoomSite(std::string site, bool dev)
 // watch URL.
 std::string RoomWorkerSite(const std::string& origin)
 {
-  if (IsOwnRoomSite(origin))
-    return origin;
   if (origin == "https://rooms.yougame.co")
     return "https://yougame.co";
   if (origin == "https://rooms-staging.yougame.co" ||
@@ -897,6 +895,8 @@ std::string RoomWorkerSite(const std::string& origin)
       origin == "https://rooms-staging-3.yougame.co" ||
       origin == "https://rooms-staging-4.yougame.co")
     return "https://" + origin.substr(std::string_view("https://rooms-").size());
+  if (IsOwnRoomSite(origin))
+    return origin;
   return {};
 }
 
@@ -7950,7 +7950,7 @@ JoinEligibility YouGameRoom::GetJoinEligibility() const
   return join;
 }
 
-bool YouGameRoom::StateFriends() const
+bool YouGameRoom::StateJoinsEnabled() const
 {
   std::lock_guard lock(m_impl->mutex);
   return m_impl->state_friends;

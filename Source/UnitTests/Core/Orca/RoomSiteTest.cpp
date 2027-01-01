@@ -231,6 +231,22 @@ TEST(OrcaRoomSite, ABuildWithoutItsOwnServerRefusesIt)
   EXPECT_FALSE(WatchAllowed("rooms.brawlback.invalid", OWN));
 }
 
+// A build that names one of YouGame's rooms Workers still gets the site that Worker belongs to.
+TEST(OrcaRoomSite, YouGamesOwnServersKeepTheirSite)
+{
+  for (const std::string name : {"", "-staging", "-staging-1"})
+  {
+    SCOPED_TRACE(name);
+    const std::string host = "rooms" + name + ".yougame.co";
+    const std::string site =
+        name.empty() ? "https://yougame.co" : "https://" + name.substr(1) + ".yougame.co";
+    const OwnSite own("https://" + host);
+    EXPECT_EQ(RoomWorkerSite("https://" + host), site);
+    EXPECT_EQ(TicketSite("", "wss://" + host), site);
+    EXPECT_EQ(TicketSite(site, "wss://" + host), site);
+  }
+}
+
 TEST(OrcaRoomSite, RoomOpensOnOurServerOverTheBridge)
 {
   const std::string ours = "wss://rooms.brawlback.invalid", theirs = "wss://rooms.yougame.co";

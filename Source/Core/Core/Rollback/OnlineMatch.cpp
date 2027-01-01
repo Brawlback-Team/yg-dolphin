@@ -1098,7 +1098,7 @@ void EnsureStateWorker(Match& match);
 // hash: it lets a checkpoint carry just the RAM that changed since the origin.
 void StartOriginWork(Match& match, const Orca::Net::YouGameRoom* room)
 {
-  if (match.origin_work || !match.origin_shareable || !room || !room->StateFriends())
+  if (match.origin_work || !match.origin_shareable || !room || !room->StateJoinsEnabled())
     return;
   const auto* profile = Orca::ActiveProfile();
   if (!profile)

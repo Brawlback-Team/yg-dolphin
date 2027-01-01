@@ -291,7 +291,7 @@ public:
   // A friends host can probe before the third machine arrives. Replay needs no probe.
   JoinEligibility GetJoinEligibility() const;
   // Whether the room lets friends join from a player's emulator state.
-  bool StateFriends() const;
+  bool StateJoinsEnabled() const;
   void AdvertiseStateOrigin(const std::string& digest);
   bool CanDeltaState(int frame, const std::string& attempt, const std::string& digest) const;
   bool RequestState(int frame);

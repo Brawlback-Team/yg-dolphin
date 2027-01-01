@@ -952,7 +952,7 @@ set_source_files_properties(Orca/Mod.cpp PROPERTIES COMPILE_DEFINITIONS
 # A room server besides YouGame's that this build may use (Orca/Session/YouGameRoom.cpp): one exact
 # https address without a port or path, which serves the tickets, the rooms and the watch links.
 set(ORCA_ROOM_SITE "" CACHE STRING "Our own room server, https://<host>; empty: YouGame's only")
-if(ORCA_ROOM_SITE AND NOT ORCA_ROOM_SITE MATCHES "^https://[a-z0-9-]+(\\.[a-z0-9-]+)+$")
+if(NOT ORCA_ROOM_SITE STREQUAL "" AND NOT ORCA_ROOM_SITE MATCHES "^https://[a-z0-9-]+(\\.[a-z0-9-]+)+$")
   message(FATAL_ERROR "ORCA_ROOM_SITE must be https://<lowercase host>, no port or path, not ${ORCA_ROOM_SITE}")
 endif()
 set_source_files_properties(Orca/Session/YouGameRoom.cpp PROPERTIES COMPILE_DEFINITIONS
