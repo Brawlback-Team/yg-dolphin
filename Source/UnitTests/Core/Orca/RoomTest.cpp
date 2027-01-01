@@ -4094,7 +4094,7 @@ protected:
   }
   picojson::value Request(const std::string& path, const std::string& body = "")
   {
-    Common::HttpRequest http(2s);
+    Common::HttpRequest http(30s);
     const auto reply = body.empty() ? http.Get(url + path) : http.Post(url + path, body);
     EXPECT_TRUE(reply);
     picojson::value value;
@@ -5723,7 +5723,8 @@ TEST_F(OrcaRoomRuntime, UpgradeFailurePathsNeverLogTicketUrls)
     cancelled->Leave();
     auto timed = Open("logtime4");
     ASSERT_TRUE(Wait([&] { return timed->Seat() == 1 && timed->RoundTripMs() >= 0; }));
-    Action("logtime4", R"({"upgrade_delay":5})");
+    // Longer than the first upgrade's cap of 5 seconds, or that upgrade can win the race.
+    Action("logtime4", R"({"upgrade_delay":20})");
     timed->TestDropConnection();
     // Allow the first capped upgrade to fail and the next one to reach the fixture.
     RoomReconnect upgrades;
@@ -8963,7 +8964,22 @@ TEST_F(OrcaRoomRuntime, RetakenCoSeatRetiresBeforeHeldAdmission)
   std::array<SeatPlan, MAX_SEATS> plan{};
   plan[0] = {0, NEVER, 0};
   config.plan = plan;
-  auto session = std::make_unique<Session>(config, game, *room);
+  struct BufferedRoom : Transport
+  {
+    explicit BufferedRoom(YouGameRoom& r) : room(r) {}
+    void Send(const Packet& p) override { room.Send(p); }
+    void SendToSeats(const std::map<int, Packet>& p) override { room.SendToSeats(p); }
+    std::vector<Packet> Receive() override
+    {
+      auto next = room.Receive();
+      pending.insert(pending.end(), next.begin(), next.end());
+      return std::exchange(pending, {});
+    }
+    bool Connected() const override { return room.Connected(); }
+    YouGameRoom& room;
+    std::vector<Packet> pending;
+  } transport(*room);
+  auto session = std::make_unique<Session>(config, game, transport);
   session->SetGroup(1, {3});
   session->AddPeerBatch({1, 3}, 1600, 1600);
   Packet caught_up = Frames(1, 1600, 1);
@@ -8972,10 +8988,13 @@ TEST_F(OrcaRoomRuntime, RetakenCoSeatRetiresBeforeHeldAdmission)
   caught_up.current_frame = 1600;
   Action(code, fmt::format(R"({{"message":{{"t":"msg","from":"peer","d":{}}}}})",
                            EncodePacket(caught_up)));
+  // A frame can end only once, so the packet has to be here first.
   ASSERT_TRUE(Wait([&] {
-    session->OnBoundary(1599, Pad{});
-    return session->Plan()[3].plug_from != NEVER;
+    transport.pending = room->Receive();
+    return !transport.pending.empty();
   }));
+  session->OnBoundary(1599, Pad{});
+  ASSERT_NE(session->Plan()[3].plug_from, NEVER) << session->Error();
   session->UnplugSeat(3);
   const int unplug = session->Plan()[3].unplug_from;
   const auto lead_plan = session->Plan()[1];

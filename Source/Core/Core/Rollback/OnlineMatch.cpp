@@ -379,7 +379,7 @@ struct Match
   std::string attempt;
   std::unique_ptr<Capture> candidate;
   std::unique_ptr<Capture> publishing;
-  // Start the worker at boot, away from the boundary that pins the slot.
+  // Started when the room allows state joins, away from the boundary that pins the slot.
   // A live job owns the token until it has released its snapshot and RAM.
   using StateWorker = Common::WorkQueueThreadSP<std::function<void()>>;
   std::unique_ptr<StateWorker> state_worker;
@@ -445,6 +445,8 @@ struct Match
     std::atomic<bool> ready{false};
   };
   std::shared_ptr<OriginWork> origin_work;
+  // The origin can serve as the base of a state join (CaptureOrigin).
+  bool origin_shareable = false;
   void AdvertiseOrigin(const std::shared_ptr<Orca::Net::YouGameRoom>& room) const
   {
     if (room && origin_work && origin_work->ready)
@@ -1090,9 +1092,39 @@ int VoterMask(const Orca::Net::Session& session, int frame)
   return mask;
 }
 
+void EnsureStateWorker(Match& match);
+
+// Hashes the origin on the worker, once, if the room allows state joins. Nothing else uses the
+// hash: it lets a checkpoint carry just the RAM that changed since the origin.
+void StartOriginWork(Match& match, const Orca::Net::YouGameRoom* room)
+{
+  if (match.origin_work || !match.origin_shareable || !room || !room->StateJoinsEnabled())
+    return;
+  const auto* profile = Orca::ActiveProfile();
+  if (!profile)
+    return;
+  EnsureStateWorker(match);
+  if (!match.state_worker)
+    return;
+  match.origin_work = std::make_shared<Match::OriginWork>();
+  match.state_worker->EmplaceItem([work = match.origin_work, image = match.origin,
+                                   frame = match.origin_frame, name = profile->game_id] {
+    try
+    {
+      work->base.emplace(image, frame, name);
+      work->ready = !work->base->Digest().empty();
+    }
+    catch (const std::exception&)
+    {
+      // Full checkpoints and ordinary replay do not depend on the delta.
+    }
+  });
+}
+
 void PollStateVote(Match& match)
 {
   const auto room = Orca::Online::CheckpointRoom();
+  StartOriginWork(match, room.get());
   match.AdvertiseOrigin(room);
   const int frame = room ? room->RequestedState() : -1;
   if (frame < 0 || frame == match.voted_frame || !match.session->LocalChecksums().contains(frame))
@@ -2240,6 +2272,7 @@ void HostEvents(Core::System& system, Match& match, Orca::Net::YouGameRoom* test
     match.fresh_queue_armed = false;
   const auto checkpoint_room = !test_room && match.doubles && match.session && !match.seated.empty() ?
                                    Orca::Online::CheckpointRoom() : nullptr;
+  StartOriginWork(match, checkpoint_room.get());
   if (match.publishing)
   {
     // Publishing outlives ResetHostKeyframe after dispatch. A heartbeat
@@ -3174,7 +3207,9 @@ enum class JoinPump
 // Polls the room for a joiner (host arrival, keyframe offer, download progress) without blocking.
 JoinPump PumpJoin(Match& match, std::string* last_status)
 {
-  match.AdvertiseOrigin(Orca::Online::CheckpointRoom());
+  const auto state_room = Orca::Online::CheckpointRoom();
+  StartOriginWork(match, state_room.get());
+  match.AdvertiseOrigin(state_room);
   {
     for (const Orca::Net::PeerEvent& event : Orca::Online::TakePeerEvents())
     {
@@ -3421,27 +3456,9 @@ bool CaptureOrigin(Core::System& system, Match& match, int frame)
     return false;
   }
   match.origin->nand = Orca::Net::OriginCommitment(match.origin_nand, *match.origin);
-  if (match.origin->nand && system.GetFifo().DualCoreNG() && !Orca::Net::StateBuild().empty())
-  {
-    EnsureStateWorker(match);
-    const auto* profile = Orca::ActiveProfile();
-    if (match.state_worker && profile)
-    {
-      match.origin_work = std::make_shared<Match::OriginWork>();
-      match.state_worker->EmplaceItem([work = match.origin_work, image = match.origin, frame,
-                                       name = profile->game_id] {
-        try
-        {
-          work->base.emplace(image, frame, name);
-          work->ready = !work->base->Digest().empty();
-        }
-        catch (const std::exception&)
-        {
-          // Full checkpoints and ordinary replay do not depend on the delta.
-        }
-      });
-    }
-  }
+  match.origin_work.reset();
+  match.origin_shareable = match.origin->nand && system.GetFifo().DualCoreNG() &&
+                           !Orca::Net::StateBuild().empty();
   match.origin_frame = frame;
   match.origin_ticks = system.GetCoreTiming().GetTicks();
   match.origin_hash = RamChecksum(match.origin->mem1, match.origin->mem2);
@@ -6929,6 +6946,21 @@ std::string RoomReopenCode(const std::string& previous_code, const std::string& 
 {
   return held && !taken && QueueMode(queue) == Orca::Engine::Mode::None ? previous_code :
                                                                        std::string();
+}
+
+std::optional<std::string>
+PumpOriginHashForTest(const std::shared_ptr<const MachineImage>& origin, int frame,
+                      const Orca::Net::YouGameRoom* room)
+{
+  Match match;
+  *match.origin = *origin;
+  match.origin_frame = frame;
+  match.origin_shareable = true;
+  StartOriginWork(match, room);
+  if (!match.origin_work)
+    return std::nullopt;
+  match.state_worker->WaitForCompletion();
+  return match.origin_work->base ? match.origin_work->base->Digest() : std::string();
 }
 
 bool PumpRoomReopenForTest()

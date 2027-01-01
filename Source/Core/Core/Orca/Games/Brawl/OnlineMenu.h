@@ -204,6 +204,15 @@ constexpr u32 MENU_SETTLE_FRAMES = 30;
 // pages are built in one frame and this becomes 1. Leaving the menu before then calls through an
 // unfilled proc table and Brawl hangs, so never exit until it is set. Meaningless at step 0.
 constexpr u32 MENU_BUILT = 0xAC8;
+// The color the game clears the picture to (gfFrameBuffer +0x2C, RGBA; the pointer is the game's
+// own). The main menu and both selects save it, set it to white, and put it back as they end. The
+// menu does so when the countdown byte reaches 0, a few frames after it is built, and puts it back
+// in its own exits (0x806CE6F4, 0x806CEBAC). Left white, every later select saves and restores
+// white, and the results screen, which draws no backdrop, shows it.
+constexpr u32 MENU_COLOR_COUNTDOWN = 0xAAC;
+constexpr u32 MENU_SAVED_COLOR = 0xABC;
+constexpr u32 FRAME_BUFFER = 0x8059FFFC;
+constexpr u32 FRAME_BUFFER_COLOR = 0x2C;
 // Options > Controls (its name list and the name keypad) is a gfTask of its own, "MuName"
 // (muNameTask, sora_menu_name), linked in the same process list as the menu's task (muMenuMain
 // +0x7B4, "MainMenuTask"; gfTask +0x0 its name, +0x4 the previous task, +0x8 the next). The game
@@ -256,7 +265,7 @@ struct Outputs
   u8 seen = 0;
   u8 pending = 0;
   u32 menu_since = 0;
-  // Leave the main menu for With Friends (exit code plus STEP_EXIT, like the menu's own exit).
+  // Leave the main menu for With Friends (like the menu's own exit).
   bool move = false;
 };
 
@@ -282,7 +291,8 @@ namespace FreshMove
 using Seen = Orca::Engine::FreshSeen;
 Seen Read(const GuestMemory& memory);
 
-// Leaves a built main menu with `exit` (25, 30 or 31): the code, then STEP_EXIT. Writes nothing
+// Leaves a built main menu with `exit` (25, 30 or 31), like the menu's own exit: the clear color
+// back (FriendsMove::MENU_SAVED_COLOR), the code, then STEP_EXIT. Writes nothing
 // anywhere else or for any other code, so a re-run of the same frame writes nothing more. Returns
 // whether it wrote.
 bool Apply(GuestMemory& memory, u32 exit);

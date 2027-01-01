@@ -290,6 +290,8 @@ public:
   // its own seats, including a second newcomer who has no session yet.
   // A friends host can probe before the third machine arrives. Replay needs no probe.
   JoinEligibility GetJoinEligibility() const;
+  // Whether the room lets friends join from a player's emulator state.
+  bool StateJoinsEnabled() const;
   void AdvertiseStateOrigin(const std::string& digest);
   bool CanDeltaState(int frame, const std::string& attempt, const std::string& digest) const;
   bool RequestState(int frame);
@@ -551,11 +553,14 @@ std::optional<KeyframeInfo> KeyframeOfferFromJson(const picojson::object& messag
 // A packet from a direct link to the player at `slot`: as through the relay, only for that player's
 // own seat, and never with drop-in history (only the relay carries that, in order).
 bool DecodeDirectPacket(const std::string& payload, int slot, Packet* packet);
-// Room ticket destinations. Only explicit anonymous dev runs may configure a loopback site.
+// Room ticket destinations: YouGame's, and the build's own room server if it has one (CMake
+// ORCA_ROOM_SITE). Only explicit anonymous dev runs may configure a loopback site.
 // TicketSite pins the first ticket's origin and checks later replies against that site.
 std::string ConfiguredRoomSite(std::string site, bool dev);
 bool ValidRoomCode(const std::string& code);
 std::string RoomWorkerSite(const std::string& origin);
+// Replaces the build's own room server (CMake ORCA_ROOM_SITE) and returns the old one.
+std::string SetOwnRoomSiteForTest(std::string site);
 std::string TicketSite(const std::string& configured, std::string url,
                        std::string* socket_base = nullptr);
 std::string KeyframesUrl(const std::string& site, const std::string& named);

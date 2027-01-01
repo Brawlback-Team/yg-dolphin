@@ -826,7 +826,9 @@ Without them a join rebuilds everything the host played since its Orca booted: a
 second on an M4 Pro, so 25 minutes of play took close to three minutes to join, and slower machines
 ran out of time after 10-12. A fresh start (`OnlineMatch.cpp` `FreshStart`) puts the host back at
 its own origin and leaves the main menu for the match's character select with a recorded exit, the
-way the player's own press would (`OnlineMenu.h` `FreshMove`). The exit is a typed event on the
+way the player's own press would (`OnlineMenu.h` `FreshMove`), which includes putting back the clear
+color the menu set to white: without that the results screen's background is white for the whole
+session. The exit is a typed event on the
 replay's first frame (`menu_exit`: 25 With Friends, 30 Casual, 31 Ranked), so a joiner replays the
 same move from its own origin. So is a new seed for the game's random numbers
 ([Random numbers](#random-numbers)). Frame numbers start again at the origin's.
@@ -2670,9 +2672,11 @@ local canonical origin and plays the stream instead of joining or creating a roo
 file (at most 1 MiB) plays at real speed. For watch playback the app also sets
 `ORCA_REPLAY_ROOMS_ORIGIN=https://<rooms host>` for the watch link. Each connection attempt
 requires a matching `wss://` URL on port 443, without userinfo, on a recognized production or
-staging rooms Worker. The ticket belongs to the link, so a staging app can open a production
-link regardless of `ORCA_SITE`. This check does not apply to saved files. Test-knob builds may
-also use `ws://` for `localhost` or `127.0.0.1` with a matching explicit loopback origin.
+staging rooms Worker, or on the build's own room server (CMake `-DORCA_ROOM_SITE=https://<host>`,
+none by default; `ORCA_SITE` and room tickets may name it too). The ticket belongs to the link, so a
+staging app can open a production link regardless of `ORCA_SITE`. This check does not apply to
+saved files. Test-knob builds may also use `ws://` for `localhost` or `127.0.0.1` with a matching
+explicit loopback origin.
 Pending watch bytes and reset offsets share an 8 MiB limit.
 A watch URL follows live, 12 frames behind the newest final
 frame, catches up after joining late, and drains the tail when the stream ends. The

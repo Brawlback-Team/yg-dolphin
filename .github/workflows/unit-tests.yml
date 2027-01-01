@@ -1,0 +1,187 @@
+# Builds the unit tests on Windows and Linux and runs them, for every pull request and every push to
+# main.
+# Tests that need a Brawl disc or a live server skip themselves here.
+name: Unit tests
+
+on:
+  pull_request:
+  push:
+    branches: [main] # also fills the compiler cache that new pull requests start from
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  # A merge to main never stops the run of the one before it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025 # Visual Studio 2026
+    timeout-minutes: 90
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - name: Keep LF line endings (some tests hash files)
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Submodules (all but Qt and FFmpeg-bin, which the tests don't use)
+        run: >-
+          git
+          -c submodule.Externals/Qt.update=none
+          -c submodule.Externals/FFmpeg-bin.update=none
+          submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Get the compiler cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-windows-x64-${{ github.sha }}
+          restore-keys: sccache-windows-x64-
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+
+      # sccache can't cache precompiled headers or separate debug info files.
+      - name: Configure
+        run: >-
+          cmake --preset ninja-release-x64
+          -DENABLE_QT=OFF
+          -DENCODE_FRAMEDUMPS=OFF
+          -DUSE_RETRO_ACHIEVEMENTS=OFF
+          -DUSE_MGBA=OFF
+          -DUSE_UPNP=OFF
+          -DUSE_DISCORD_PRESENCE=OFF
+          -DENABLE_ANALYTICS=OFF
+          -DENABLE_AUTOUPDATE=OFF
+          -DCMAKE_C_COMPILER=cl
+          -DCMAKE_CXX_COMPILER=cl
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+
+      - name: Build the tests
+        run: cmake --build --preset ninja-build-release-x64 --target tests
+
+      # Before the tests, so a failing test doesn't lose it.
+      - name: Save the compiler cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-windows-x64-${{ github.sha }}
+
+      # One run, not shards: some tests only pass after earlier ones have run.
+      - name: Run the tests
+        timeout-minutes: 20
+        run: build/release/x64/Binaries/Tests/tests.exe --gtest_brief=1
+
+      # These skip themselves above: they need the room server that the script starts. Left out:
+      # RankedRecording... reads Tools/orca/queue-e2e.mjs, which isn't in this repo, and
+      # OrcaRoomStallRuntime waits out real outages for minutes.
+      - name: Run the room server tests
+        timeout-minutes: 10
+        run: >-
+          python Tools/orca/room-fix-tests.py
+          "${{ github.workspace }}/build/release/x64/Binaries/Tests/tests.exe" --gtest_brief=1
+          "--gtest_filter=OrcaRoomRuntime.*:OrcaBootAuditRoom*:OrcaKeyframe.HttpStoreAgainstAFakeServer-*.RankedRecordingUsesTheMatchedRoomAndAgreedCapability"
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-22.04 # as linux-x64-build.yml, with the same compiler
+    timeout-minutes: 90
+    env:
+      CC: gcc-12
+      CXX: g++-12
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Submodules (all but Qt and FFmpeg-bin, which the tests don't use)
+        run: >-
+          git
+          -c submodule.Externals/Qt.update=none
+          -c submodule.Externals/FFmpeg-bin.update=none
+          submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Packages (the list of linux-x64-build.yml)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ninja-build pkg-config ccache \
+            gcc-12 g++-12 libx11-dev libxi-dev libxext-dev libxrandr-dev libegl-dev libgl-dev \
+            libpulse-dev libasound2-dev libudev-dev libvulkan-dev
+
+      - name: Get the compiler cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-tests-linux-x64-${{ github.sha }}
+          restore-keys: ccache-tests-linux-x64-
+
+      # The feature and library switches of Tools/orca-package-linux.sh: the bundled libraries, not
+      # whatever the runner has installed.
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DUSE_SYSTEM_LIBS=OFF
+          -DUSE_SYSTEM_ICONV=ON
+          -DENABLE_LLVM=OFF
+          -DENABLE_ALSA=OFF
+          -DENABLE_PULSEAUDIO=OFF
+          -DENABLE_BLUEZ=OFF
+          -DENABLE_EVDEV=OFF
+          -DENABLE_HWDB=OFF
+          -DCMAKE_DISABLE_FIND_PACKAGE_LIBUDEV=ON
+          -DENABLE_QT=OFF
+          -DENCODE_FRAMEDUMPS=OFF
+          -DUSE_RETRO_ACHIEVEMENTS=OFF
+          -DUSE_MGBA=OFF
+          -DUSE_UPNP=OFF
+          -DUSE_DISCORD_PRESENCE=OFF
+          -DENABLE_ANALYTICS=OFF
+          -DENABLE_AUTOUPDATE=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build the tests
+        run: cmake --build build --target tests
+
+      # Before the tests, so a failing test doesn't lose it.
+      - name: Save the compiler cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-tests-linux-x64-${{ github.sha }}
+
+      # One run, as on Windows. Not as root: some tests take a file's permissions away.
+      - name: Run the tests
+        timeout-minutes: 20
+        run: build/Binaries/Tests/tests --gtest_brief=1
+
+      # As on Windows.
+      - name: Run the room server tests
+        timeout-minutes: 10
+        run: >-
+          python3 Tools/orca/room-fix-tests.py
+          "${{ github.workspace }}/build/Binaries/Tests/tests" --gtest_brief=1
+          "--gtest_filter=OrcaRoomRuntime.*:OrcaBootAuditRoom*:OrcaKeyframe.HttpStoreAgainstAFakeServer-*.RankedRecordingUsesTheMatchedRoomAndAgreedCapability"
