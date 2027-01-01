@@ -378,17 +378,21 @@ GCPadStatus NeutralPad()
 
 GCPadStatus MapAdapterPort(const AdapterPort& port)
 {
-  // Rebuild the port's 9 wire bytes (only byte 2's low nibble is used).
-  const std::array<u8, 9> wire{port.wireless ? u8(0x20) : u8(0x10),
-                               static_cast<u8>(port.buttons & 0xFF),
-                               static_cast<u8>((port.buttons >> 8) & 0x0F),
-                               port.axes[0],
-                               port.axes[1],
-                               port.axes[2],
-                               port.axes[3],
-                               port.triggers[0],
-                               port.triggers[1]};
-  GCPadStatus pad = GCAdapter::DecodeChannel(wire.data());
+  // Rebuild the port's part of the adapter's report.
+  const GCAdapter::PortReport report{
+      .status = port.wireless ? GCAdapter::PortReport::STATUS_WIRELESS :
+                                GCAdapter::PortReport::STATUS_WIRED,
+      .buttons_low = static_cast<u8>(port.buttons & 0xFF),
+      .buttons_high =
+          static_cast<u8>((port.buttons >> 8) & GCAdapter::PortReport::BUTTONS_HIGH_MASK),
+      .stick_x = port.axes[0],
+      .stick_y = port.axes[1],
+      .substick_x = port.axes[2],
+      .substick_y = port.axes[3],
+      .trigger_left = port.triggers[0],
+      .trigger_right = port.triggers[1],
+  };
+  GCPadStatus pad = GCAdapter::DecodeChannel(report);
   const auto centred = [](u8 raw, u8 origin, u8 centre) {
     return ClampByte(int(raw) - int(origin) + int(centre));
   };
@@ -400,6 +404,36 @@ GCPadStatus MapAdapterPort(const AdapterPort& port)
   pad.triggerRight = centred(pad.triggerRight, port.origin[5], 0);
   pad.isConnected = true;
   return pad;
+}
+
+Snapshot SnapshotFromAdapter(const GCAdapter::Report& report)
+{
+  Snapshot snapshot;
+  // The choosers work out a report's age as sent_at - received_at (time spent in the app's helper)
+  // plus `age_ms` (time since). No helper here, so the two are equal and only `age_ms`, the
+  // report's real age, counts. Any value above 0 does: 0 means the adapter hasn't reported yet.
+  snapshot.sent_at = snapshot.received_at = 1;
+  snapshot.owned = true;
+  for (size_t i = 0; i < report.ports.size(); ++i)
+  {
+    const GCAdapter::PortReport& raw = report.ports[i];
+    AdapterPort port;
+    port.port = port.seat = static_cast<int>(i);
+    port.connected = raw.IsConnected();
+    if (port.connected)
+    {
+      port.wireless = !raw.IsWired();
+      port.buttons = static_cast<u16>(
+          raw.buttons_low | (raw.buttons_high & GCAdapter::PortReport::BUTTONS_HIGH_MASK) << 8);
+      port.axes = {raw.stick_x, raw.stick_y, raw.substick_x, raw.substick_y};
+      port.triggers = {raw.trigger_left, raw.trigger_right};
+      const GCAdapter::Origin& origin = report.origins[i];
+      port.origin = {origin.stick_x,    origin.stick_y,      origin.substick_x,
+                     origin.substick_y, origin.trigger_left, origin.trigger_right};
+    }
+    snapshot.ports.push_back(port);
+  }
+  return snapshot;
 }
 
 GCPadStatus MapStandardPad(const StandardPad& pad)

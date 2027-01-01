@@ -12,9 +12,9 @@
 //   YOUGAME_STDIO=1   the app's bridge is Orca's own stdin and stdout (Orca/Bridge.h)
 //   --embed-adopted   Windows: the window waits to be adopted into the app's (DolphinNoGUI/Embed.h)
 //   ORCA_NET          the network the sandbox gives Orca (NetMode), for the direct links
-// and what every session does: Dolphin's own GameCube adapter code never starts (the app's helper
-// owns the adapter), and a Mac on the stdio bridge reads no keyboard of its own (the page sends it
-// as a pad). Without the sandbox's switches Orca behaves as before.
+// and what every session under the app does: Dolphin's own GameCube adapter code never starts (the
+// app's helper owns the adapter), and a Mac on the stdio bridge reads no keyboard of its own (the
+// page sends it as a pad). Without the sandbox's switches Orca behaves as before.
 namespace Orca::Sandbox
 {
 enum class NetMode
@@ -50,9 +50,12 @@ bool Jailed();
 bool PackJailed();
 
 // Dolphin's own GameCube adapter code (libusb, UsbDk on Windows, IOKit on a Mac). Never in a
-// session: the app's controller helper owns the adapter and sends its ports in the snapshots, and
-// a session's ports are GameCube controllers, never the Wii U adapter (Profile.cpp).
-bool AdapterAllowed(bool session);
+// session under the app or in its sandbox: the app's controller helper owns the adapter and sends
+// its ports in the snapshots. A session started without the app has no helper, so there Dolphin
+// reads the adapter and UX/ControllerSource.h takes the local pad from its reports.
+bool AdapterAllowed(bool session, bool app);
+// The app started this Orca: it named a bridge (stdio or loopback), or Orca runs in its sandbox.
+bool UnderApp();
 
 enum class Os
 {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -19,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #ifndef _WIN32
@@ -60,6 +62,8 @@
 #include "Core/Orca/UX/YgOrbDraw.h"
 #include "Core/Rollback/OnlineMatch.h"
 #include "Core/Rollback/Rollback.h"
+#include "InputCommon/ControlReference/ControlReference.h"
+#include "InputCommon/GCAdapter.h"
 #include "InputCommon/GCPadStatus.h"
 #include "VideoCommon/OnScreenDisplay.h"
 #include "VideoCommon/FrameDumper.h"
@@ -3876,6 +3880,183 @@ TEST(OrcaUXNameTags, NothingOutsideTheCharacterSelectOrWhenItDoesNotLookRight)
   }
 }
 
+namespace
+{
+using AdapterPorts = std::array<GCAdapter::PortReport, GCAdapter::REPORT_PORTS>;
+
+constexpr GCAdapter::PortReport EMPTY_PORT{};
+// A wired controller with nothing pressed and its sticks in the middle.
+constexpr GCAdapter::PortReport IDLE_PORT{.status = GCAdapter::PortReport::STATUS_WIRED,
+                                          .stick_x = 128,
+                                          .stick_y = 128,
+                                          .substick_x = 128,
+                                          .substick_y = 128};
+constexpr u8 RAW_A = 0x01, RAW_B = 0x02;  // in PortReport::buttons_low
+
+// The same controller holding `buttons_low`.
+constexpr GCAdapter::PortReport Holding(u8 buttons_low)
+{
+  GCAdapter::PortReport port = IDLE_PORT;
+  port.buttons_low = buttons_low;
+  return port;
+}
+
+// A fresh report with these ports, every controller resting at `origin`.
+GCAdapter::Report AdapterReport(const AdapterPorts& ports,
+                                const GCAdapter::Origin& origin = {128, 128, 128, 128, 0, 0})
+{
+  GCAdapter::Report report;
+  report.ports = ports;
+  report.origins.fill(origin);
+  report.age_ms = 1;
+  return report;
+}
+
+// The local player's pad from that report.
+std::optional<LocalChoice> ChooseFrom(const GCAdapter::Report& report)
+{
+  return ChooseLocalPad(SnapshotFromAdapter(report), report.age_ms);
+}
+
+// Feeds LocalPad `report` as Dolphin's adapter, with no app and the game in front.
+class ScopedAdapter
+{
+public:
+  explicit ScopedAdapter(const AdapterPorts& ports) : report(AdapterReport(ports))
+  {
+    StopControllerStream();
+    SetAdapterReportSource([this] { return report; });
+    ControlReference::SetInputGate(true);
+  }
+  ~ScopedAdapter()
+  {
+    StopControllerStream();
+    SetAdapterReportSource({});
+    ControlReference::SetInputGate(m_gate);
+  }
+  ScopedAdapter(const ScopedAdapter&) = delete;
+  ScopedAdapter& operator=(const ScopedAdapter&) = delete;
+
+  std::optional<GCAdapter::Report> report;
+
+private:
+  const bool m_gate = ControlReference::GetInputGate();
+};
+}  // namespace
+
+TEST(OrcaUXAdapterReports, EveryPortWorksAndTheFirstConnectedOneIsTheLocalPad)
+{
+  // Raw USB bytes, so this also checks PortReport's layout.
+  constexpr std::array<u8, 9> wire{0x10, 0xA5, 0x0A, 10, 250, 60, 200, 30, 240};
+  GCPadStatus expected = ReferenceDecode(wire);
+  expected.isConnected = true;
+  for (int port = 0; port < 4; ++port)
+  {
+    AdapterPorts ports{};
+    ports[port] = std::bit_cast<GCAdapter::PortReport>(wire);
+    const auto choice = ChooseFrom(AdapterReport(ports));
+    ASSERT_TRUE(choice) << port;
+    EXPECT_EQ(choice->source, PadSource::Adapter);
+    EXPECT_EQ(choice->index, port);
+    EXPECT_FALSE(choice->neutral);
+    ExpectSame(choice->pad, expected);
+  }
+  const auto last_two = ChooseFrom(AdapterReport({EMPTY_PORT, EMPTY_PORT, IDLE_PORT, IDLE_PORT}));
+  ASSERT_TRUE(last_two);
+  EXPECT_EQ(last_two->index, 2);
+  // No controller on the adapter: Dolphin's own mapping.
+  EXPECT_FALSE(ChooseFrom(AdapterReport({})));
+}
+
+TEST(OrcaUXAdapterReports, SticksAndTriggersCountFromTheirOrigin)
+{
+  const GCAdapter::Origin origin{.stick_x = 135,
+                                 .stick_y = 120,
+                                 .substick_x = 131,
+                                 .substick_y = 125,
+                                 .trigger_left = 20,
+                                 .trigger_right = 25};
+  GCAdapter::PortReport port{.status = GCAdapter::PortReport::STATUS_WIRED,
+                             .stick_x = origin.stick_x,
+                             .stick_y = origin.stick_y,
+                             .substick_x = origin.substick_x,
+                             .substick_y = origin.substick_y,
+                             .trigger_left = origin.trigger_left,
+                             .trigger_right = origin.trigger_right};
+  const auto resting = ChooseFrom(AdapterReport({port}, origin));
+  ASSERT_TRUE(resting);
+  ExpectSame(resting->pad, NeutralPad());
+
+  port.stick_x += 50;
+  port.trigger_left += 100;
+  const auto moved = ChooseFrom(AdapterReport({port}, origin));
+  ASSERT_TRUE(moved);
+  EXPECT_EQ(moved->pad.stickX, 128 + 50);
+  EXPECT_EQ(moved->pad.stickY, 128);
+  EXPECT_EQ(moved->pad.triggerLeft, 100);
+  EXPECT_EQ(moved->pad.triggerRight, 0);
+}
+
+TEST(OrcaUXAdapterReports, LocalPadReadsDolphinsAdapterWithoutTheApp)
+{
+  ScopedAdapter adapter({EMPTY_PORT, IDLE_PORT});
+  ASSERT_TRUE(LocalPad());
+  adapter.report->ports[1] = Holding(RAW_A);
+  ASSERT_TRUE(LocalPad(true));
+  EXPECT_EQ(LocalPad()->button, PAD_BUTTON_A);
+  ASSERT_TRUE(LastLocalDevice());
+  EXPECT_EQ(LastLocalDevice()->source, PadSource::Adapter);
+  EXPECT_EQ(LastLocalDevice()->index, 1);
+  // Another window in front: nothing pressed.
+  ControlReference::SetInputGate(false);
+  ExpectSame(*LocalPad(), NeutralPad());
+  ControlReference::SetInputGate(true);
+  // The adapter stopped answering with A held: nothing pressed, then no adapter at all.
+  adapter.report->age_ms = STALE_MS + 1;
+  ExpectSame(*LocalPad(), NeutralPad());
+  adapter.report.reset();
+  EXPECT_FALSE(LocalPad(true));
+  EXPECT_FALSE(LastLocalDevice());
+  // Under the app only its snapshots count, even before the first.
+  adapter.report = AdapterReport({Holding(RAW_A)});
+  StartControllerStreamFromStdio();
+  EXPECT_FALSE(LocalPad());
+}
+
+TEST(OrcaUXAdapterReports, LocalVersusReadsTheSecondControllerWithoutTheApp)
+{
+  ScopedAdapter adapter({Holding(RAW_A), Holding(RAW_B)});
+  // One solo frame, as OnlineMatch's RunSolo reads it: player 1's pad, then player 2's.
+  const auto frame = [](bool versus) {
+    OrbCombo combo;
+    const VersusPadScope scope(versus);
+    const auto first = LocalPad(true);
+    return std::pair(first, scope.Second(combo));
+  };
+  auto [first, second] = frame(true);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->button, PAD_BUTTON_A);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->button, PAD_BUTTON_B);
+  // Outside local Versus there is only player 1.
+  std::tie(first, second) = frame(false);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->button, PAD_BUTTON_A);
+  EXPECT_FALSE(second);
+  // The adapter stopped answering: neither player keeps a button held.
+  adapter.report->age_ms = STALE_MS + 1;
+  std::tie(first, second) = frame(true);
+  ASSERT_TRUE(first);
+  ExpectSame(*first, NeutralPad());
+  ASSERT_TRUE(second);
+  ExpectSame(*second, NeutralPad());
+  // One controller, in port 2: it is player 1's and there is no player 2.
+  adapter.report = AdapterReport({EMPTY_PORT, Holding(RAW_B)});
+  std::tie(first, second) = frame(true);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->button, PAD_BUTTON_B);
+  EXPECT_FALSE(second);
+}
 
 #ifndef _WIN32
 namespace

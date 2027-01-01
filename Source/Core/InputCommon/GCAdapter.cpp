@@ -13,6 +13,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -104,7 +105,8 @@ enum class ControllerType : u8
 
 static std::array<u8, SerialInterface::MAX_SI_CHANNELS> s_controller_rumble;
 
-constexpr size_t CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE = 37;
+constexpr size_t CONTROLLER_INPUT_PAYLOAD_EXPECTED_SIZE = sizeof(InputReport);
+static_assert(REPORT_PORTS == SerialInterface::MAX_SI_CHANNELS);
 #if GCADAPTER_USE_LIBUSB_IMPLEMENTATION
 constexpr size_t CONTROLLER_OUTPUT_INIT_PAYLOAD_SIZE = 1;
 #endif
@@ -119,8 +121,12 @@ struct PortState
   bool is_new_connection = false;
 };
 
-// Only access with s_mutex held!
+// Only access with s_read_mutex held!
 static std::array<PortState, SerialInterface::MAX_SI_CHANNELS> s_port_states;
+
+// The newest valid report, for LatestReport. Only access with s_read_mutex held!
+static InputReport s_report;
+static std::optional<std::chrono::steady_clock::time_point> s_report_time;
 
 static std::array<u8, CONTROLLER_OUTPUT_RUMBLE_PAYLOAD_SIZE> s_controller_write_payload;
 static std::atomic<int> s_controller_write_payload_size{0};
@@ -168,6 +174,7 @@ static u64 s_last_init = 0;
 static std::optional<Config::ConfigChangedCallbackID> s_config_callback_id = std::nullopt;
 
 static std::atomic_bool s_is_adapter_wanted = false;
+static std::atomic_bool s_always_wanted = false;
 static std::array<std::atomic_bool, SerialInterface::MAX_SI_CHANNELS> s_config_rumble_enabled{};
 
 static std::atomic<double> s_adapter_poll_rate{};
@@ -518,7 +525,7 @@ static void StopScanThread()
 
 static void RefreshConfig()
 {
-  bool is_adapter_wanted = false;
+  bool is_adapter_wanted = s_always_wanted.load(std::memory_order_relaxed);
 
   for (int i = 0; i < SerialInterface::MAX_SI_CHANNELS; ++i)
   {
@@ -534,6 +541,11 @@ static void RefreshConfig()
     StartScanThread();
   else
     StopScanThread();
+}
+
+void SetAlwaysWanted(bool wanted)
+{
+  s_always_wanted.store(wanted, std::memory_order_relaxed);
 }
 
 void Init()
@@ -818,7 +830,11 @@ static void Reset()
 
   s_read_thread_has_init.Clear();
 
-  s_port_states.fill({});
+  {
+    std::lock_guard lk(s_read_mutex);
+    s_port_states.fill({});
+    s_report_time.reset();
+  }
 
 #if GCADAPTER_USE_LIBUSB_IMPLEMENTATION
   s_status = AdapterStatus::NotDetected;
@@ -871,26 +887,22 @@ GCPadStatus Input(int chan)
   return pad_state.status;
 }
 
-// Get ControllerType from first byte in input payload.
-static ControllerType IdentifyControllerType(u8 data)
+static ControllerType IdentifyControllerType(const PortReport& port)
 {
-  if (Common::ExtractBit<4>(data))
-    return ControllerType::Wired;
+  if (!port.IsConnected())
+    return ControllerType::None;
 
-  if (Common::ExtractBit<5>(data))
-    return ControllerType::Wireless;
-
-  return ControllerType::None;
+  return port.IsWired() ? ControllerType::Wired : ControllerType::Wireless;
 }
 
 // One port's 9 bytes of the 0x21 report (status, two button bytes, sticks, triggers) as a pad, for
 // a port with a controller in it. Orca's YouGame controller source decodes the desktop app's raw
 // adapter bytes through this too, so both paths give the game the same pad for the same bytes.
-GCPadStatus DecodeChannel(const u8* channel_data)
+GCPadStatus DecodeChannel(const PortReport& port)
 {
   GCPadStatus pad = {};
-  const u8 b1 = channel_data[1];
-  const u8 b2 = channel_data[2];
+  const u8 b1 = port.buttons_low;
+  const u8 b2 = port.buttons_high;
 
   if (Common::ExtractBit<0>(b1))
     pad.button |= PAD_BUTTON_A;
@@ -919,12 +931,12 @@ GCPadStatus DecodeChannel(const u8* channel_data)
   if (Common::ExtractBit<3>(b2))
     pad.button |= PAD_TRIGGER_L;
 
-  pad.stickX = channel_data[3];
-  pad.stickY = channel_data[4];
-  pad.substickX = channel_data[5];
-  pad.substickY = channel_data[6];
-  pad.triggerLeft = channel_data[7];
-  pad.triggerRight = channel_data[8];
+  pad.stickX = port.stick_x;
+  pad.stickY = port.stick_y;
+  pad.substickX = port.substick_x;
+  pad.substickY = port.substick_y;
+  pad.triggerLeft = port.trigger_left;
+  pad.triggerRight = port.trigger_right;
   return pad;
 }
 
@@ -943,19 +955,21 @@ void ProcessInputPayload(const u8* data, std::size_t size)
   else
   {
     std::lock_guard lk(s_read_mutex);
+    std::memcpy(&s_report, data, sizeof(s_report));
+    s_report_time = std::chrono::steady_clock::now();
 
     for (int chan = 0; chan != SerialInterface::MAX_SI_CHANNELS; ++chan)
     {
-      const u8* const channel_data = &data[1 + (9 * chan)];
+      const PortReport& port = s_report.ports[chan];
 
-      const auto type = IdentifyControllerType(channel_data[0]);
+      const auto type = IdentifyControllerType(port);
 
       auto& pad_state = s_port_states[chan];
 
       GCPadStatus pad = {};
 
       if (type != ControllerType::None)
-        pad = DecodeChannel(channel_data);
+        pad = DecodeChannel(port);
       else if (!Core::WantsDeterminism())
       {
         // This is a hack to prevent a desync due to SI devices
@@ -967,7 +981,7 @@ void ProcessInputPayload(const u8* data, std::size_t size)
       if (type != ControllerType::None && pad_state.controller_type == ControllerType::None)
       {
         NOTICE_LOG_FMT(CONTROLLERINTERFACE, "New device connected to Port {} of Type: {:02x}",
-                       chan + 1, channel_data[0]);
+                       chan + 1, port.status);
 
         pad.button |= PAD_GET_ORIGIN;
         pad_state.origin = pad;
@@ -978,6 +992,25 @@ void ProcessInputPayload(const u8* data, std::size_t size)
       pad_state.status = pad;
     }
   }
+}
+
+std::optional<Report> LatestReport()
+{
+  std::lock_guard lk(s_read_mutex);
+  if (!s_report_time)
+    return std::nullopt;
+  Report report;
+  report.ports = s_report.ports;
+  report.age_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - *s_report_time)
+          .count();
+  for (size_t i = 0; i < s_port_states.size(); ++i)
+  {
+    const GCPadStatus& origin = s_port_states[i].origin;
+    report.origins[i] = {origin.stickX,    origin.stickY,      origin.substickX,
+                         origin.substickY, origin.triggerLeft, origin.triggerRight};
+  }
+  return report;
 }
 
 bool DeviceConnected(int chan)

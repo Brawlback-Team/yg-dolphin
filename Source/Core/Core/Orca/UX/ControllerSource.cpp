@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,6 +29,7 @@
 #include "Core/Orca/Session/PadCodec.h"
 #include "Core/Orca/UX/Controllers.h"
 #include "Core/Orca/UX/OrbCombo.h"
+#include "Core/Orca/UX/Overlay.h"
 #include "Core/Orca/UX/PadKeys.h"
 #include "Core/Orca/UX/TextEntry.h"
 #include "InputCommon/ControlReference/ControlReference.h"
@@ -576,6 +578,33 @@ struct Teardown
   ~Teardown() { StopStream(false); }
 } s_teardown;
 
+// Dolphin's own adapter, for a session without the app. Guarded by s_stream_lock.
+std::function<std::optional<GCAdapter::Report>()> s_report_source;
+
+// With s_stream_lock held and no stream.
+std::optional<Snapshot> AdapterSnapshot(double* age_ms)
+{
+  const std::optional<GCAdapter::Report> report =
+      s_report_source ? s_report_source() : GCAdapter::LatestReport();
+  if (!report)
+    return std::nullopt;
+  *age_ms = report->age_ms;
+  return SnapshotFromAdapter(*report);
+}
+
+// Tells the player once when there is an adapter Dolphin can't open. CPU thread.
+void NoteAdapterError()
+{
+  static bool s_told = false;
+  const char* error = nullptr;
+  if (s_told || GCAdapter::IsDetected(&error) || !error)
+    return;
+  s_told = true;
+  ERROR_LOG_FMT(CONTROLLERINTERFACE, "Orca: can't open the GameCube adapter: {}", error);
+  ShowNotice("Can't use your GameCube adapter. Close other programs that use it, or install its "
+             "driver.");
+}
+
 // LastLocalDevice, packed so one atomic holds it: the source in bit 16, the index below.
 constexpr int NO_DEVICE = -1;
 std::array<std::atomic<int>, MAX_LOCAL> s_local_devices{NO_DEVICE, NO_DEVICE};
@@ -590,35 +619,46 @@ int PackDevice(PadSource source, int index)
   return (source == PadSource::Gamepad ? 1 << 16 : 0) | (index & 0xffff);
 }
 
+// One local seat's pad from `snapshot`, the app's or Dolphin's own adapter's. In a solo Versus
+// frame (VersusPadScope) the lead's read also takes player 2's pad.
+std::optional<LocalChoice> SelectFromSnapshot(const Snapshot& snapshot, double age_ms, int ordinal,
+                                              bool for_frame)
+{
+  const int count = s_local_count.load(std::memory_order_relaxed);
+  if (s_versus_second && for_frame && ordinal == 0 && count == 1)
+  {
+    // The keyboard is a standard pad whose index can follow P2's. Take both assignments
+    // from one report. With no complete pair, preserve the usual single-controller choice.
+    const auto pair = ChooseLocalPads(snapshot, age_ms, 2);
+    if (pair[0] && pair[1])
+    {
+      *s_versus_second = pair[1]->pad;
+      return pair[0];
+    }
+  }
+  return ChooseLocalPads(snapshot, age_ms, count)[ordinal];
+}
+
 // The pad from the newest snapshot; `for_frame` also records input age.
 std::optional<LocalChoice> Choose(int ordinal, bool for_frame)
 {
+  if (ordinal < 0 || ordinal >= MAX_LOCAL)
+    return std::nullopt;
   std::optional<LocalChoice> choice;
   std::string age_line;
   {
     // Hold the lock through the (quick) choice so the stream can't be torn down meanwhile.
     std::lock_guard lk(s_stream_lock);
     if (!s_stream)
-      return std::nullopt;
+    {
+      double age_ms = 0;
+      const std::optional<Snapshot> adapter = AdapterSnapshot(&age_ms);
+      return adapter ? SelectFromSnapshot(*adapter, age_ms, ordinal, for_frame) : std::nullopt;
+    }
     const std::optional<Stream::Cached> cached = s_stream->Latest();
     if (!cached)
       return std::nullopt;
-    if (ordinal < 0 || ordinal >= MAX_LOCAL)
-      return std::nullopt;
-    const int count = s_local_count.load(std::memory_order_relaxed);
-    if (s_versus_second && for_frame && ordinal == 0 && count == 1)
-    {
-      // The keyboard is a standard pad whose index can follow P2's. Take both assignments
-      // from one report. With no complete pair, preserve the usual single-controller choice.
-      const auto pair = ChooseLocalPads(*cached->snapshot, cached->age_ms, 2);
-      if (pair[0] && pair[1])
-      {
-        choice = pair[0];
-        *s_versus_second = pair[1]->pad;
-      }
-    }
-    if (!choice)
-      choice = ChooseLocalPads(*cached->snapshot, cached->age_ms, count)[ordinal];
+    choice = SelectFromSnapshot(*cached->snapshot, cached->age_ms, ordinal, for_frame);
     if (for_frame && ordinal == 0)
       age_line = s_stream->NoteFrame(*cached, choice ? &*choice : nullptr);
   }
@@ -660,7 +700,10 @@ std::shared_ptr<const Snapshot> LatestSnapshot(double* age_ms)
 {
   std::lock_guard lk(s_stream_lock);
   if (!s_stream)
-    return nullptr;
+  {
+    const std::optional<Snapshot> adapter = AdapterSnapshot(age_ms);
+    return adapter ? std::make_shared<const Snapshot>(*adapter) : nullptr;
+  }
   const std::optional<Stream::Cached> cached = s_stream->Latest();
   if (!cached)
     return nullptr;
@@ -703,6 +746,12 @@ void StartControllerStreamFromEnvironment()
   StartControllerStream(bridge, token);
 }
 
+void SetAdapterReportSource(std::function<std::optional<GCAdapter::Report>()> source)
+{
+  std::lock_guard lk(s_stream_lock);
+  s_report_source = std::move(source);
+}
+
 void SetLocalPadCount(int n)
 {
   if (s_local_count.exchange(std::clamp(n, 1, MAX_LOCAL), std::memory_order_relaxed) !=
@@ -727,6 +776,7 @@ std::optional<GCPadStatus> LocalPad(int ordinal, bool for_frame)
   const auto choice = Choose(ordinal, for_frame);
   if (for_frame)
   {
+    NoteAdapterError();
     const bool multiple = s_local_count.load(std::memory_order_relaxed) > 1;
     bool changed = false;
     for (int index = 0; index < (multiple ? MAX_LOCAL : 1); ++index)

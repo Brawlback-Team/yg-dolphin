@@ -205,9 +205,12 @@ void InitControllers(const WindowSystemInfo& wsi)
                                       "mappings intended for the default device may not work.");
   }
 
-  // Orca: in a session the app's helper owns the GameCube adapter (Orca/Sandbox.h).
-  if (Orca::Sandbox::AdapterAllowed(Orca::SessionActive()))
+  // Orca: in a session under the app, its helper owns the GameCube adapter (Orca/Sandbox.h).
+  if (Orca::Sandbox::AdapterAllowed(Orca::SessionActive(), Orca::Sandbox::UnderApp()))
+  {
+    GCAdapter::SetAlwaysWanted(Orca::SessionActive());
     GCAdapter::Init();
+  }
   Pad::Initialize();
   Pad::InitializeGBA();
   Keyboard::Initialize();
