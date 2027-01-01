@@ -7379,7 +7379,8 @@ TEST_F(OrcaRoomRuntime, GatheringHoldIsToldAsABatchNotASinglePlayerMode)
   ASSERT_TRUE(Wait([&] { return room->Seat() == 0 && room->RoundTripMs() >= 0; }));
   const auto why = [&]() -> std::optional<std::string> {
     std::optional<std::string> last;
-    for (const auto& m : Request("/state/" + code).get("messages").get<picojson::array>())
+    const auto state = Request("/state/" + code);
+    for (const auto& m : state.get("messages").get<picojson::array>())
     {
       const auto& d = m.get("d");
       if (m.get("t").to_str() == "msg" && d.is<picojson::object>() && d.get("k").to_str() == "hold")
