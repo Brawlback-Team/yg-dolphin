@@ -23,6 +23,7 @@ static constexpr auto X_None = None;
 #include "InputCommon/Shortcuts.h"
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -94,9 +95,12 @@ private:
   bool InitEmbedded();
   void CloseDisplay();
   void UpdateWindowPosition();
+  void UpdateFullscreen();
   void ProcessEvents();
   void ProcessEmbeddedEvent(const XEvent& event);
   std::set<KeySym> m_modifier_keys;
+  // The keys down in this window, by X keycode: a press of one of them is auto-repeat.
+  std::bitset<256> m_keys_down;
   bool AppHasFocus();
   void UpdateAppState();
   void UpdateEmbedFocus();
@@ -178,7 +182,8 @@ bool PlatformX11::Init()
   m_window = XCreateSimpleWindow(m_display, DefaultRootWindow(m_display), m_window_x, m_window_y,
                                  m_window_width, m_window_height, 0, 0, BlackPixel(m_display, 0));
   XSelectInput(m_display, m_window,
-               StructureNotifyMask | KeyPressMask | KeyReleaseMask | FocusChangeMask);
+               StructureNotifyMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
+                   PropertyChangeMask);
   Atom wmProtocols[1];
   wmProtocols[0] = XInternAtom(m_display, "WM_DELETE_WINDOW", True);
   XSetWMProtocols(m_display, m_window, wmProtocols, 1);
@@ -219,10 +224,7 @@ bool PlatformX11::Init()
   // Enter fullscreen if enabled.
   if (Config::Get(Config::MAIN_FULLSCREEN))
   {
-    m_window_fullscreen = X11Utils::ToggleFullscreen(m_display, m_window);
-#ifdef HAVE_XRANDR
-    m_xrr_config->ToggleDisplayMode(True);
-#endif
+    X11Utils::SetFullscreen(m_display, m_window, true);
     ProcessEvents();
   }
 
@@ -374,6 +376,20 @@ void PlatformX11::UpdateWindowPosition()
                &m_window_height, &borderDummy, &depthDummy);
 }
 
+// Standalone only: the window manager switched full screen, for one of our keys or on its own.
+void PlatformX11::UpdateFullscreen()
+{
+  const bool fullscreen = X11Utils::IsFullscreen(m_display, m_window);
+  if (fullscreen == m_window_fullscreen)
+    return;
+  m_window_fullscreen = fullscreen;
+#ifdef HAVE_XRANDR
+  if (m_xrr_config)
+    m_xrr_config->ToggleDisplayMode(m_window_fullscreen);
+#endif
+  UpdateWindowPosition();
+}
+
 // The window commands act only when embedded: ORCA_TEST_COMMANDS alone sends them too, and the
 // window then is Dolphin's own top-level one, the window manager's to place.
 std::optional<Embed::WindowBounds> PlatformX11::EmbedGetBounds() const
@@ -516,6 +532,7 @@ void PlatformX11::ProcessEvents()
   while (XPending(m_display) > 0)
   {
     XNextEvent(m_display, &event);
+    bool repeat = false;
     if (event.xany.window == m_window && (event.type == KeyPress || event.type == KeyRelease))
     {
       // An Orca screen takes typing: its keys go there, and no shortcut, Orca key or game sees a
@@ -583,6 +600,10 @@ void PlatformX11::ProcessEvents()
           continue;
         }
       }
+      // With detectable repeat a held key sends presses only, and one release at the end.
+      const unsigned code = event.xkey.keycode & 0xff;
+      repeat = event.type == KeyPress && m_keys_down[code];
+      m_keys_down[code] = event.type == KeyPress;
       const auto name = ciface::XInput2::GetShortcutKey(m_display, event.xkey.keycode);
       unsigned mods = ((event.xkey.state & ShiftMask) ? InputCommon::Shortcuts::Shift : 0u) |
                       ((event.xkey.state & ControlMask) ? InputCommon::Shortcuts::Ctrl : 0u) |
@@ -644,8 +665,12 @@ void PlatformX11::ProcessEvents()
       XQueryKeymap(m_display, keys);
       std::set<std::string, std::less<>> held;
       for (unsigned code = 8; code < 256; ++code)
+      {
         if (keys[code / 8] & (1 << (code % 8)))
           held.insert(ciface::XInput2::GetShortcutKey(m_display, static_cast<KeyCode>(code)));
+        else
+          m_keys_down[code] = false;  // Released while the keyboard was elsewhere.
+      }
       InputCommon::Shortcuts::Get().SynchronizeHeldKeys(held);
       InputCommon::Shortcuts::Get().SetFocus(IsEmbedded() ? IsWindowFocused() : true);
     }
@@ -658,9 +683,17 @@ void PlatformX11::ProcessEvents()
     {
     case KeyPress:
       key = XLookupKeysym((XKeyEvent*)&event, 0);
+      // Escape never closes the game: pressed by habit, it ended the match for everyone.
       if (key == XK_Escape)
       {
-        RequestShutdown();
+        if (!repeat)
+          X11Utils::SetFullscreen(m_display, m_window, false);
+      }
+      else if (key == XK_F11 || (key == XK_Return && (event.xkey.state & Mod1Mask)))
+      {
+        // Not on auto-repeat, so a held key doesn't switch over and over.
+        if (!repeat)
+          X11Utils::SetFullscreen(m_display, m_window, !m_window_fullscreen);
       }
       else if (key == XK_F10)
       {
@@ -677,15 +710,6 @@ void PlatformX11::ProcessEvents()
           Core::SetState(Core::System::GetInstance(), Core::State::Running);
         }
       }
-      else if ((key == XK_Return) && (event.xkey.state & Mod1Mask))
-      {
-        m_window_fullscreen = !m_window_fullscreen;
-        X11Utils::ToggleFullscreen(m_display, m_window);
-#ifdef HAVE_XRANDR
-        m_xrr_config->ToggleDisplayMode(m_window_fullscreen);
-#endif
-        UpdateWindowPosition();
-      }
       else if (key >= XK_F1 && key <= XK_F8)
       {
         int slot_number = key - XK_F1 + 1;
@@ -696,8 +720,6 @@ void PlatformX11::ProcessEvents()
       }
       else if (key == XK_F9)
         Core::SaveScreenShot();
-      else if (key == XK_F11)
-        State::LoadLastSaved(Core::System::GetInstance());
       else if (key == XK_F12)
       {
         if (event.xkey.state & ShiftMask)
@@ -730,6 +752,10 @@ void PlatformX11::ProcessEvents()
         Stop();
     }
     break;
+    case PropertyNotify:
+      if (event.xproperty.atom == XInternAtom(m_display, "_NET_WM_STATE", False))
+        UpdateFullscreen();
+      break;
     case ConfigureNotify:
     {
       if (g_presenter)

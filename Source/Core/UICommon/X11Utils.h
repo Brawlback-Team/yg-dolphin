@@ -19,7 +19,10 @@
 
 namespace X11Utils
 {
-bool ToggleFullscreen(Display* dpy, Window win);
+// Asks the window manager to turn full screen on or off. It may take a moment, or refuse.
+bool SetFullscreen(Display* dpy, Window win, bool fullscreen);
+// Whether the window manager has the window in full screen now.
+bool IsFullscreen(Display* dpy, Window win);
 
 #ifdef HAVE_XRANDR
 class XRRConfiguration
